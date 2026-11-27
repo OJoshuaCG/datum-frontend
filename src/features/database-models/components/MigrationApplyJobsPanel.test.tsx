@@ -57,6 +57,18 @@ describe('MigrationApplyJobsPanel', () => {
     expect(onSelectJob).toHaveBeenCalledWith(12)
   })
 
+  it('con un job elegido abre el detalle en un diálogo, aunque la fila ya esté seleccionada', async () => {
+    server.use(
+      http.get(JOBS_URL, () => HttpResponse.json({ data: [listedJob] })),
+      http.get(`${JOBS_URL}/12`, () => HttpResponse.json({ data: { ...listedJob, results: [] } })),
+    )
+    renderWithProviders(
+      <MigrationApplyJobsPanel modelId={3} selectedJobId={12} onSelectJob={() => {}} />,
+    )
+
+    expect(await screen.findByRole('dialog', { name: 'Ejecución #12' })).toBeInTheDocument()
+  })
+
   it('sin jobs muestra el estado vacío', async () => {
     server.use(http.get(JOBS_URL, () => HttpResponse.json({ data: [] })))
     renderWithProviders(

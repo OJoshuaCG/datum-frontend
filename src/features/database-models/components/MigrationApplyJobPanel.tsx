@@ -3,9 +3,11 @@ import { ForbiddenState, isAccessForbidden } from '@/features/auth'
 import { Badge, Button, Callout, ErrorState, Spinner } from '@/components/ui'
 import { toApiError } from '@/lib/api/errors'
 import { type MigrationApplyJobOut } from '@/lib/contracts'
-import { formatDateTime } from '@/lib/utils'
+import { formatUtcDateTime } from '@/lib/utils'
+import { useNow } from '@/lib/utils/use-now'
 import { isApplyJobActive, useMigrationApplyJob } from '../hooks/use-migration-apply-jobs'
 import { APPLY_JOB_STATUS_LABEL, APPLY_JOB_STATUS_TONE } from '../apply-job-status'
+import { describeApplyJobActivity, formatElapsed } from '../apply-job-activity'
 import { ApplyAllResultList } from './ApplyAllResultList'
 
 /** Código HTTP del job inexistente o de otro blueprint. */
@@ -100,8 +102,8 @@ function JobDetail({ job, onRelaunch, isRelaunching, relaunchDisabledReason }: J
         <Badge tone={APPLY_JOB_STATUS_TONE[job.status]}>{APPLY_JOB_STATUS_LABEL[job.status]}</Badge>
         <span className="text-xs text-muted-foreground">
           {job.created_by_username ? `Lanzada por ${job.created_by_username}` : 'Lanzada'}
-          {job.created_at ? ` · ${formatDateTime(job.created_at)}` : ''}
-          {job.finished_at ? ` · terminó ${formatDateTime(job.finished_at)}` : ''}
+          {job.created_at ? ` · ${formatUtcDateTime(job.created_at)}` : ''}
+          {job.finished_at ? ` · terminó ${formatUtcDateTime(job.finished_at)}` : ''}
         </span>
       </div>
 
@@ -112,6 +114,8 @@ function JobDetail({ job, onRelaunch, isRelaunching, relaunchDisabledReason }: J
       ) : (
         <JobProgress job={job} />
       )}
+
+      {active && <ActiveJobActivity job={job} />}
 
       <JobOutcome
         job={job}
@@ -132,6 +136,50 @@ function JobDetail({ job, onRelaunch, isRelaunching, relaunchDisabledReason }: J
         />
       )}
     </section>
+  )
+}
+
+/**
+ * Cuánto lleva en curso y cuándo fue la última actividad registrada.
+ *
+ * No afirma que el job esté colgado: su latido avanza por base, no por sentencia, así que una
+ * base grande con un `ALTER` largo es indistinguible de un destino caído. Por eso el aviso es
+ * `warning` y manda a revisar el servidor destino, sin ofrecer «Relanzar» (el job sigue activo y
+ * relanzarlo duplicaría un cambio 🔌).
+ */
+function ActiveJobActivity({ job }: { job: MigrationApplyJobOut }) {
+  const now = useNow()
+  const activity = describeApplyJobActivity(job, now)
+  if (activity.runningFor === null && activity.idleFor === null) return null
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-xs text-muted-foreground">
+        {activity.runningFor !== null && (
+          <>
+            En curso desde {formatUtcDateTime(job.started_at)} (lleva{' '}
+            {formatElapsed(activity.runningFor)})
+          </>
+        )}
+        {activity.idleFor !== null && (
+          <>
+            {activity.runningFor !== null ? ' · ' : ''}Última actividad registrada hace{' '}
+            {formatElapsed(activity.idleFor)}
+          </>
+        )}
+      </p>
+      {activity.idleWarning && activity.idleFor !== null && (
+        <Callout
+          tone="warning"
+          title={`Sin actividad registrada hace ${formatElapsed(activity.idleFor)}`}
+        >
+          <p>
+            El avance se registra al terminar cada base, así que una base grande o un cambio largo
+            pueden tardar. Si el servidor destino no responde, la ejecución no avanza ni avisa.
+            Revisá el estado del servidor destino antes de relanzar.
+          </p>
+        </Callout>
+      )}
+    </div>
   )
 }
 

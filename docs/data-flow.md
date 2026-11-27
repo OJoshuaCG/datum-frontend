@@ -351,6 +351,8 @@ DatabaseModelsPage: "Versiones" → /database-models/{modelId}/migrations   feat
               al pasar a terminal invalida databases Y migrations (invalidateAfterBatchApply): el apply cambia
               deletable/block_reason/sql_frozen de lo aplicado
   └─ Ejecuciones (?tab=ejecuciones&job=) → MigrationApplyJobsPanel → GET .../apply-all-jobs?limit=20
+        «Ver detalle» → ?job=<id> → Modal con MigrationApplyJobPanel (misma consulta del detalle, cada 3 s)
+        job activo → useNow (reloj de 30 s, useSyncExternalStore) + last_progress_at → «Última actividad hace X»
 
 # Aplicar sobre UNA BD (🔌)
 ManagedDatabasesPage: "Migraciones" → /managed-databases/{databaseId}/migrations   features/managed-databases/pages/ManagedDatabaseMigrationsPage.tsx

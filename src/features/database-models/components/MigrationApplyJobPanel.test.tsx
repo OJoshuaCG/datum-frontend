@@ -45,6 +45,32 @@ describe('MigrationApplyJobPanel', () => {
     expect(screen.getByText('En curso')).toBeInTheDocument()
   })
 
+  it('en curso sin movimiento hace mucho avisa, sin ofrecer «Relanzar» ni decir «colgado»', async () => {
+    serveJob({ ...baseJob, last_progress_at: '2020-01-01T00:00:00' })
+    renderWithProviders(<MigrationApplyJobPanel modelId={3} jobId={12} onRelaunch={vi.fn()} />)
+
+    expect(await screen.findByText(/Sin actividad registrada hace/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Relanzar/ })).not.toBeInTheDocument()
+    expect(screen.queryByText(/colgad/i)).not.toBeInTheDocument()
+  })
+
+  it('en curso con actividad reciente no muestra el aviso', async () => {
+    const recent = new Date(Date.now() - 60_000).toISOString().slice(0, 19)
+    serveJob({ ...baseJob, last_progress_at: recent })
+    renderWithProviders(<MigrationApplyJobPanel modelId={3} jobId={12} />)
+
+    expect(await screen.findByText(/Última actividad registrada hace/)).toBeInTheDocument()
+    expect(screen.queryByText(/Sin actividad registrada hace/)).not.toBeInTheDocument()
+  })
+
+  it('un job terminado no muestra actividad ni aviso, aunque su último latido sea viejo', async () => {
+    serveJob({ ...baseJob, status: 'done', last_progress_at: '2020-01-01T00:00:00' })
+    renderWithProviders(<MigrationApplyJobPanel modelId={3} jobId={12} />)
+
+    expect(await screen.findByText('Todas las bases terminaron sin error')).toBeInTheDocument()
+    expect(screen.queryByText(/Sin actividad registrada hace/)).not.toBeInTheDocument()
+  })
+
   it('partial avisa cuántas bases fallaron', async () => {
     serveJob({ ...baseJob, status: 'partial', processed: 4, failed: 1 })
     renderWithProviders(<MigrationApplyJobPanel modelId={3} jobId={12} />)

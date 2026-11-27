@@ -1,9 +1,9 @@
 import { useMemo } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { ForbiddenState, isAccessForbidden } from '@/features/auth'
-import { Badge, DataTable, EmptyState, ErrorState, RowActionButton } from '@/components/ui'
+import { Badge, DataTable, EmptyState, ErrorState, Modal, RowActionButton } from '@/components/ui'
 import { type MigrationApplyJobOut } from '@/lib/contracts'
-import { formatDateTime } from '@/lib/utils'
+import { formatUtcDateTime } from '@/lib/utils'
 import { APPLY_JOB_LIST_LIMIT, useMigrationApplyJobs } from '../hooks/use-migration-apply-jobs'
 import { APPLY_JOB_STATUS_LABEL, APPLY_JOB_STATUS_TONE } from '../apply-job-status'
 import { MigrationApplyJobPanel } from './MigrationApplyJobPanel'
@@ -83,7 +83,9 @@ export function MigrationApplyJobsPanel({
         header: 'Lanzada',
         enableSorting: false,
         cell: ({ row }) => (
-          <span className="text-muted-foreground">{formatDateTime(row.original.created_at)}</span>
+          <span className="text-muted-foreground">
+            {formatUtcDateTime(row.original.created_at)}
+          </span>
         ),
       },
       {
@@ -136,7 +138,21 @@ export function MigrationApplyJobsPanel({
           />
         }
       />
-      {selectedJobId !== null && <MigrationApplyJobPanel modelId={modelId} jobId={selectedJobId} />}
+      {/*
+       * Modal y no un panel debajo de la tabla: con hasta 20 filas el detalle quedaba fuera de
+       * pantalla y «Ver detalle» parecía no hacer nada. El estado sigue en `?job=`, así que el
+       * enlace desde «Aplicar migraciones» y un refresco abren el mismo detalle.
+       */}
+      <Modal
+        open={selectedJobId !== null}
+        onClose={() => onSelectJob(null)}
+        title={selectedJobId !== null ? `Ejecución #${selectedJobId}` : 'Ejecución'}
+        size="lg"
+      >
+        {selectedJobId !== null && (
+          <MigrationApplyJobPanel modelId={modelId} jobId={selectedJobId} />
+        )}
+      </Modal>
     </div>
   )
 }

@@ -432,6 +432,12 @@ export const migrationApplyJobOutSchema = z.object({
   started_at: z.string().nullish(),
   finished_at: z.string().nullish(),
   /**
+   * Última escritura del job (arranque o base terminada), UTC sin zona. Avanza por BASE, no por
+   * sentencia: un `ALTER` largo legítimo también deja pasar tiempo sin cambiarlo, así que solo
+   * sirve para AVISAR, nunca para afirmar que el job murió.
+   */
+  last_progress_at: z.string().nullish(),
+  /**
    * Mismo ítem que `apply-all`, uno por base terminada y en orden: crece durante el polling. Al
    * cerrar se agregan las omitidas por scope (`error_code: 'access.forbidden'`). `null` en el
    * listado: los resultados solo vienen en el detalle.
