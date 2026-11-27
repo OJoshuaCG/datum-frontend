@@ -199,6 +199,13 @@ el mensaje y un botón `onRetry`. Añade una nota cuando es error de motor (502/
 `message?` reemplaza el texto del backend cuando la feature ya tradujo el `code` del error
 (`ui` no conoce los códigos de ninguna feature: el llamador lo resuelve y lo pasa).
 
+### `VersionLabel`
+
+Versión de blueprint con su nombre: `0150 «índice de pedidos»`, o solo `0150` si no tiene. Props:
+`version`, `name?`. Para texto plano (copiable) está `formatVersionLabel` en `lib/utils`: es el mismo
+formato, y es lo que usan el bloque «Qué pasó y dónde falló» y el texto para una IA de la pantalla
+de recuperación.
+
 ### `Badge` y `StatusLegend`
 `Badge` es la etiqueta de estado (`tone`, `children`, `title?`). **Su `title` es solo matiz para
 el hover con puntero**: va en un `<span>` no interactivo, así que no llega a lectores de pantalla,

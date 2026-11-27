@@ -1,0 +1,226 @@
+import { z } from 'zod'
+import { engineTypeSchema } from './common'
+
+/**
+ * Recuperación de una BD con migración fallida: `GET /managed-databases/{id}/migrations/recovery`.
+ *
+ * Es de SOLO LECTURA y sale entero de la BD del gateway (no abre conexión al motor destino), así
+ * que describe lo que el gateway SABE, no el esquema real. Por eso `verification` es siempre
+ * `not_checked` en esta fase: el campo existe para que el contrato no cambie cuando se lea el
+ * esquema por objeto, y la pantalla no debe afirmar nada que el servidor no comprobó.
+ *
+ * Los textos de `blocked_reason` son CÓDIGOS cerrados, no prosa: la traducción a lenguaje claro
+ * vive en un solo sitio (`recovery/recovery-actions-guide.ts`). Los campos de enumeración que solo
+ * decoran (`kind`, `progress_state`) degradan a un valor neutro en vez de tirar la respuesta
+ * entera: un valor nuevo del backend no debe dejar la pantalla de recuperación en blanco.
+ *
+ * Los `null` anidados llegan como `null` (solo el envelope filtra claves vacías), de ahí el
+ * `.nullish()` generalizado, igual que en `applyAllItemSchema`.
+ */
+
+export const RECOVERY_STATES = ['quarantined_by_migration', 'quarantined_other', 'healthy'] as const
+export const recoveryStateSchema = z.enum(RECOVERY_STATES)
+export type RecoveryState = z.infer<typeof recoveryStateSchema>
+
+/** Acciones que el backend evalúa, en el orden en que el contrato las enumera. */
+export const RECOVERY_ACTION_KEYS = [
+  'reconcile',
+  'edit_version',
+  'clear_state',
+  'mark_failed_version',
+  'apply',
+] as const
+export type RecoveryActionKey = (typeof RECOVERY_ACTION_KEYS)[number]
+
+export function isRecoveryActionKey(value: string): value is RecoveryActionKey {
+  return (RECOVERY_ACTION_KEYS as readonly string[]).includes(value)
+}
+
+/** Razones cerradas de `actions[].blocked_reason` (`migration_recovery_catalog.py`). */
+export const RECOVERY_BLOCKED_REASONS = [
+  'no_partial_progress',
+  'no_manifest',
+  'manifest_mismatch',
+  'no_reverses',
+  'partial_progress_blocks_edit',
+  'not_quarantined',
+  'reconcile_first',
+  'no_previous_version',
+  'schema_not_verified',
+  'quarantined',
+] as const
+export type RecoveryBlockedReason = (typeof RECOVERY_BLOCKED_REASONS)[number]
+
+/** `error_code` de una base de `apply-all` que se saltó por estar en cuarentena. */
+export const DATABASE_QUARANTINED_CODE = 'migration.database_quarantined'
+
+/** Código de error del endpoint cuando la BD no tiene blueprint (409). */
+export const RECOVERY_NO_BLUEPRINT_CODE = 'migration.recovery_no_blueprint'
+
+export const RECOVERY_STATEMENT_KINDS = [
+  'column',
+  'index',
+  'table',
+  'view',
+  'routine',
+  'trigger',
+  'constraint',
+  'data',
+  'other',
+] as const
+export type RecoveryStatementKind = (typeof RECOVERY_STATEMENT_KINDS)[number]
+
+export const RECOVERY_PROGRESS_STATES = ['applied', 'failed_here', 'pending', 'unknown'] as const
+export type RecoveryProgressState = (typeof RECOVERY_PROGRESS_STATES)[number]
+
+export const RECOVERY_BLUEPRINT_DB_STATES = [
+  'up_to_date',
+  'behind',
+  'never_applied',
+  'error',
+] as const
+export type RecoveryBlueprintDbState = (typeof RECOVERY_BLUEPRINT_DB_STATES)[number]
+
+const versionRefSchema = z.object({
+  version: z.string(),
+  name: z.string().nullish(),
+})
+
+export const recoveryFailureSchema = z.object({
+  // Nulo en eventos anteriores a la columna `applied_version` cuya versión ya se borró del blueprint.
+  version: z.string().nullish(),
+  version_name: z.string().nullish(),
+  failed_at: z.string(),
+  actor_username: z.string().nullish(),
+  execution_ms: z.number().nullish(),
+  error: z.string().nullish(),
+  error_code: z.string().nullish(),
+  request_id: z.string().nullish(),
+  failed_statement_index: z.number().int().nullish(),
+  total_statements: z.number().int().nullish(),
+  applied_checksum: z.string().nullish(),
+  engine_version: z.string().nullish(),
+})
+export type RecoveryFailure = z.infer<typeof recoveryFailureSchema>
+
+export const recoveryProgressSchema = z.object({
+  version: z.string(),
+  applied_statements: z.number().int(),
+  total_statements: z.number().int(),
+  manifest_available: z.boolean(),
+  reconcilable: z.boolean(),
+  reconcilable_with_force: z.boolean(),
+  reason: z.string().nullish(),
+})
+export type RecoveryProgress = z.infer<typeof recoveryProgressSchema>
+
+export const recoveryStatementSchema = z.object({
+  seq: z.number().int(),
+  kind: z.enum(RECOVERY_STATEMENT_KINDS).catch('other'),
+  object_type: z.string().nullish(),
+  object_name: z.string().nullish(),
+  sql_preview: z.string(),
+  progress_state: z.enum(RECOVERY_PROGRESS_STATES).catch('unknown'),
+  reversible: z.boolean(),
+  destructive: z.boolean(),
+  down_confirmed: z.boolean(),
+  op_group: z.string().nullish(),
+  /** Siempre `not_checked` en esta fase; no se interpreta. */
+  verification: z.string().optional().default('not_checked'),
+})
+export type RecoveryStatement = z.infer<typeof recoveryStatementSchema>
+
+export const recoveryAttemptSchema = z.object({
+  id: z.number().int(),
+  at: z.string(),
+  actor_username: z.string().nullish(),
+  version: z.string().nullish(),
+  version_name: z.string().nullish(),
+  direction: z.enum(['up', 'down']).nullish().catch(null),
+  status: z.enum(['applied', 'failed']),
+  applied_checksum: z.string().nullish(),
+  error: z.string().nullish(),
+  error_code: z.string().nullish(),
+  request_id: z.string().nullish(),
+  failed_statement_index: z.number().int().nullish(),
+})
+export type RecoveryAttempt = z.infer<typeof recoveryAttemptSchema>
+
+export const recoveryBlueprintDbSchema = z.object({
+  managed_database_id: z.number().int(),
+  name: z.string(),
+  environment_slug: z.string().nullish(),
+  server_name: z.string(),
+  engine: z.string(),
+  engine_version: z.string().nullish(),
+  version: z.string().nullish(),
+  version_name: z.string().nullish(),
+  state: z.enum(RECOVERY_BLUEPRINT_DB_STATES),
+})
+export type RecoveryBlueprintDb = z.infer<typeof recoveryBlueprintDbSchema>
+
+export const recoveryBlueprintDatabasesSchema = z.object({
+  source: z.string(),
+  summary: z.object({
+    total: z.number().int(),
+    up_to_date: z.number().int(),
+    behind: z.number().int(),
+    never_applied: z.number().int(),
+    error: z.number().int(),
+  }),
+  /** Vacío si el solicitante no tiene `databases.read`: entonces solo vale el `summary`. */
+  items: z.array(recoveryBlueprintDbSchema).optional().default([]),
+})
+export type RecoveryBlueprintDatabases = z.infer<typeof recoveryBlueprintDatabasesSchema>
+
+export const recoveryActionSchema = z.object({
+  /** `string` y no enum: una acción nueva del backend se ignora, no rompe la respuesta. */
+  key: z.string(),
+  available: z.boolean(),
+  blocked_reason: z.string().nullish(),
+})
+export type RecoveryAction = z.infer<typeof recoveryActionSchema>
+
+export const migrationRecoverySchema = z.object({
+  managed_database_id: z.number().int(),
+  database_name: z.string(),
+  environment: z.object({ id: z.number().int(), slug: z.string(), name: z.string() }).nullish(),
+  server: z.object({
+    id: z.number().int(),
+    name: z.string(),
+    host: z.string(),
+    port: z.number().int(),
+    engine: engineTypeSchema,
+    engine_version: z.string().nullish(),
+  }),
+  blueprint: z.object({
+    id: z.number().int(),
+    slug: z.string(),
+    name: z.string(),
+    latest_version: z.string().nullish(),
+    latest_version_name: z.string().nullish(),
+  }),
+  state: recoveryStateSchema,
+  current_version: versionRefSchema.nullish(),
+  failure: recoveryFailureSchema.nullish(),
+  progress: recoveryProgressSchema.nullish(),
+  sql_frozen: z.boolean(),
+  statements: z.array(recoveryStatementSchema).optional().default([]),
+  attempts: z.array(recoveryAttemptSchema).optional().default([]),
+  blueprint_databases: recoveryBlueprintDatabasesSchema,
+  actions: z.array(recoveryActionSchema).optional().default([]),
+})
+export type MigrationRecovery = z.infer<typeof migrationRecoverySchema>
+
+/**
+ * Causa real de una base que cayó por cuarentena dentro de un `apply-all` (`results[].last_failure`).
+ * Misma forma que `failure`, abreviada, para que el modal de la ejecución la muestre sin otra llamada.
+ */
+export const applyAllLastFailureSchema = z.object({
+  version: z.string().nullish(),
+  version_name: z.string().nullish(),
+  error: z.string().nullish(),
+  error_code: z.string().nullish(),
+  request_id: z.string().nullish(),
+})
+export type ApplyAllLastFailure = z.infer<typeof applyAllLastFailureSchema>

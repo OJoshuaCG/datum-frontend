@@ -10,6 +10,7 @@ import {
 } from '@/lib/contracts'
 import {
   applyMigrations,
+  getMigrationRecovery,
   getMigrationStatus,
   listMigrationHistory,
   reconcilePartial,
@@ -30,6 +31,28 @@ export function useMigrationStatus(dbId: number, enabled: boolean) {
     queryKey: queryKeys.managedDatabases.migrationStatus(dbId),
     queryFn: ({ signal }) => getMigrationStatus(dbId, signal),
     enabled,
+  })
+}
+
+/**
+ * Diagnóstico del panel «Recuperar»: UN solo query para todos sus bloques.
+ *
+ * - Sin refetch al reenfocar ni polling propio: cada acción de la recuperación (deshacer, stamp,
+ *   apply) invalida el prefijo `managed-databases` y este query se relee solo, que es lo que
+ *   recalcula las etapas. Un polling aparte repetiría trabajo que el backend ya hace en cada
+ *   invalidación.
+ * - `staleTime: 0`: volver de editar la versión en el blueprint monta el panel de nuevo y tiene
+ *   que releer, no servir el diagnóstico de hace diez minutos como si siguiera siendo cierto.
+ * - Sin `retry`: un 409 (`migration.recovery_no_blueprint`) o un 403 no cambian por reintentar.
+ */
+export function useMigrationRecovery(dbId: number, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.managedDatabases.migrationRecovery(dbId),
+    queryFn: ({ signal }) => getMigrationRecovery(dbId, signal),
+    enabled,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
   })
 }
 

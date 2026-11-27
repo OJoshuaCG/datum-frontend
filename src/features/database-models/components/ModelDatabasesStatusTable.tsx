@@ -19,6 +19,7 @@ import {
   useUpdateDatabaseModel,
 } from '../hooks/use-database-models'
 import { resolveEnvironmentState, useEnvironmentMap } from '@/features/environments'
+import { recoveryPath } from '@/features/managed-databases/recovery/recovery-links'
 
 /**
  * Collation en el que coinciden TODAS las BDs, o `null` si discrepan o no lo declaran.
@@ -146,7 +147,21 @@ export function ModelDatabasesStatusTable({
               aplicación parcial
             </Badge>
           )}
-          {row.original.status === 'error' && <Badge tone="error">cuarentena</Badge>}
+          {row.original.status === 'error' && (
+            <>
+              <Badge tone="error">cuarentena</Badge>
+              <Link
+                to={recoveryPath({
+                  managedDatabaseId: row.original.id,
+                  serverId: row.original.server_id,
+                  databaseName: row.original.name,
+                })}
+                className="text-xs text-primary hover:underline"
+              >
+                Recuperar →
+              </Link>
+            </>
+          )}
         </span>
       ),
     },

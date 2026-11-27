@@ -1,7 +1,9 @@
 import { Link } from 'react-router-dom'
 import { SKIPPED_BY_SCOPE_REASON, skippedBaseLabel, useCapabilities } from '@/features/auth'
-import { Badge } from '@/components/ui'
-import { CAPABILITIES, type ApplyAllItem } from '@/lib/contracts'
+import { Badge, buttonClassName } from '@/components/ui'
+import { CAPABILITIES, DATABASE_QUARANTINED_CODE, type ApplyAllItem } from '@/lib/contracts'
+import { formatVersionLabel } from '@/lib/utils'
+import { recoveryPath } from '@/features/managed-databases/recovery/recovery-links'
 import { cn } from '@/lib/utils'
 import { CAPTURE_UNREVIEWED_CODE, describeCaptureRejection } from '../capture'
 import {
@@ -37,6 +39,11 @@ export interface ApplyAllResultListProps {
   channelSlug?: string | null
   results: ApplyAllItem[]
   wasDryRun: boolean
+  /**
+   * Ejecución (job) que se está mirando. Si se pasa, «Recuperar esta base →» la conserva en la URL
+   * (`?job=`) para que el panel de la base pueda volver a este mismo detalle.
+   */
+  jobId?: number | null
 }
 
 /**
@@ -51,6 +58,7 @@ export function ApplyAllResultList({
   channelSlug,
   results,
   wasDryRun,
+  jobId = null,
 }: ApplyAllResultListProps) {
   const canSeeCaptures = useCapabilities().can(CAPABILITIES.blueprintsCaptures)
   const items = [...results].sort(
@@ -201,6 +209,12 @@ export function ApplyAllResultList({
                 outcome === 'failed' &&
                 item.error && <span className="text-xs text-error">{item.error}</span>
               )}
+              {/* Cuarentena: la causa REAL (versión, error, request id) en vez de solo «está en
+                  cuarentena», y la salida: navegar (no un modal sobre otro modal) al panel de la
+                  base, conservando la ejecución para poder volver. */}
+              {outcome === 'failed' && item.error_code === DATABASE_QUARANTINED_CODE && (
+                <QuarantineCause item={item} jobId={jobId} />
+              )}
               {/* Dry-run: informativo, el plan no falla. */}
               {wasDryRun && item.blocked_by && item.blocked_by.length > 0 && (
                 <span className="text-xs text-warning">
@@ -211,6 +225,39 @@ export function ApplyAllResultList({
           )
         })}
       </ul>
+    </div>
+  )
+}
+
+/** Causa de una base en cuarentena dentro de una ejecución, con el enlace al panel «Recuperar». */
+function QuarantineCause({ item, jobId }: { item: ApplyAllItem; jobId: number | null }) {
+  const failure = item.last_failure
+  const lines = failure
+    ? [
+        `Versión: ${formatVersionLabel(failure.version, failure.version_name)}`,
+        `Error: ${failure.error ?? 'sin mensaje registrado'}`,
+        ...(failure.request_id ? [`ID de solicitud: ${failure.request_id}`] : []),
+      ]
+    : []
+  return (
+    <div className="flex flex-col gap-2">
+      {lines.length > 0 && (
+        <pre className="whitespace-pre-wrap break-words rounded-md border border-border bg-surface-muted p-2 font-mono text-xs text-foreground">
+          {lines.join('\n')}
+        </pre>
+      )}
+      <Link
+        to={recoveryPath({
+          managedDatabaseId: item.managed_database_id,
+          serverId: item.server_id,
+          databaseName: item.database_name,
+          version: failure?.version,
+          jobId,
+        })}
+        className={cn(buttonClassName({ variant: 'outline', size: 'sm' }), 'self-start')}
+      >
+        Recuperar esta base →
+      </Link>
     </div>
   )
 }

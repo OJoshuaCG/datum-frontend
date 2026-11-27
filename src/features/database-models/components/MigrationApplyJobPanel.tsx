@@ -133,6 +133,7 @@ function JobDetail({ job, onRelaunch, isRelaunching, relaunchDisabledReason }: J
           channelSlug={job.channel_slug}
           results={results}
           wasDryRun={false}
+          jobId={job.id}
         />
       )}
     </section>

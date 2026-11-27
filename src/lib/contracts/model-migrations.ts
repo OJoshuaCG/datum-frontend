@@ -6,6 +6,7 @@ import {
   migrationStatusSchema,
 } from './common'
 import { resolvedChannelSchema } from './release-channels'
+import { applyAllLastFailureSchema } from './migration-recovery'
 import { destructiveConfirmationSchema, destructivePlanSchema } from './destructive-approvals'
 
 /**
@@ -345,6 +346,12 @@ export const applyAllItemSchema = z.object({
    */
   unreviewed_capture: z.array(z.string()).optional().default([]),
   select_results_available: z.boolean().optional().default(false),
+  /**
+   * Causa real cuando la base cayó por cuarentena (`error_code: 'migration.database_quarantined'`):
+   * versión, error y request id del último fallo, para no mostrar solo «está en cuarentena».
+   * `.nullish()`: solo viene en esas filas y un backend previo al campo no lo manda.
+   */
+  last_failure: applyAllLastFailureSchema.nullish(),
 })
 export type ApplyAllItem = z.infer<typeof applyAllItemSchema>
 

@@ -1,0 +1,173 @@
+import type { MigrationRecovery } from '@/lib/contracts'
+import { formatVersionLabel } from '@/lib/utils'
+import {
+  ACTION_GUIDE,
+  buildRecoveryStages,
+  describeBlockedReason,
+  resolveActionStates,
+} from './recovery-actions-guide'
+import {
+  annotateAttempts,
+  describeAttemptChange,
+  describeAttemptOutcome,
+} from './recovery-attempts'
+import { PROGRESS_STATE_SPEC, STATEMENT_KIND_LABEL } from './recovery-vocab'
+import { buildFailureLines, plainTimestamp } from './recovery-summary'
+
+/**
+ * «Texto para una IA»: lo que la persona pega en un asistente para que la guíe en la recuperación.
+ *
+ * Se arma en el cliente, con una función pura, desde el MISMO JSON que pinta la pantalla y desde
+ * la MISMA guía de acciones (`recovery-actions-guide`): las etiquetas de botón, el dónde, el qué
+ * hace y el qué NO hace salen de ahí, no están copiados. Registro: español de México, tuteo.
+ *
+ * Es de solo lectura a propósito: la IA no aplica, no hace stamp, no deshace ni edita. Y no lleva
+ * credenciales ni el error crudo del motor, solo lo que el contrato ya trae saneado.
+ */
+
+/** Herramientas de solo lectura del MCP del gateway con las que la IA puede verificar. */
+export const MCP_TOOLS = [
+  ['list_blueprint_migrations', 'las versiones del blueprint y su SQL'],
+  ['get_schema', 'el esquema actual de la base'],
+  ['diff_schemas', 'las diferencias de esquema entre dos bases (p. ej. la afectada y una sana)'],
+  ['search_schema', 'dónde aparece un objeto (tabla, columna, índice) en el esquema'],
+  ['get_definition', 'la definición exacta de un objeto'],
+] as const
+
+/** Hechos verificados en el código del gateway que la guía codifica. No se agregan otros aquí. */
+export const GUIDE_FACTS = [
+  '«force» solo levanta la cuarentena: aplicar con force sobre una base en cuarentena REINTENTA la sentencia que falló, no la salta.',
+  'Con avance guardado (aplicación parcial) NO se puede editar el SQL de la versión (el servidor responde 409). Además, editarlo descarta el manifiesto de sentencias.',
+  'Deshacer lo aplicado revierte SOLO lo que el avance guardado registra, con los reversos del manifiesto y en orden inverso. Los objetos que ya existían fuera de ese avance no se tocan. Algunos reversos borran datos. El dry run muestra el plan sin ejecutar nada y la ejecución exige escribir la versión.',
+  'Limpiar el estado es un stamp a la versión anterior con force: borra el avance guardado y la cuarentena, pero NO deshace nada.',
+  'Marcar la versión que falló (stamp a esa versión) salta sentencias sin ejecutarlas. Solo es correcto si el esquema real ya tiene todo lo que la versión crea. En esta fase no está disponible.',
+  'Orden con manifiesto: deshacer, corregir el SQL, aplicar. Sin manifiesto o sin avance: limpiar el estado, corregir el SQL (que sea repetible desde la sentencia 1) y aplicar.',
+  'Si la corrección también falla: el apply deshace solo lo aplicado cuando todas las sentencias tienen reverso (la base queda limpia, sin cuarentena); si no, queda parcial y, tras editar el SQL, ya no hay manifiesto para deshacer.',
+  '«IF NOT EXISTS» no es portable: MySQL 8 no lo soporta en ADD COLUMN ni en CREATE INDEX, y el SQL de MySQL y MariaDB es el mismo. No lo recomiendes sin comprobar los motores del blueprint.',
+  'El gateway no ha leído el esquema real de la base en este diagnóstico: todo lo anterior sale de su propio registro. Lo que la migración alcanzó a crear hay que verificarlo con las herramientas de consulta.',
+] as const
+
+const BEHAVIOR = [
+  'Guía a la persona paso a paso, una etapa a la vez.',
+  'Propón SOLO acciones que estén DISPONIBLES ahora; si una no lo está, explica por qué y qué la desbloquea.',
+  'Nombra siempre el botón exacto tal como aparece en la interfaz.',
+  'Antes de cada paso, explica qué consecuencia tiene y qué NO hace.',
+  'Pide a la persona que confirme lo que ve en pantalla antes de continuar con la siguiente etapa; el panel se recalcula tras cada acción.',
+  'Recuerda que el stamp, el deshacer y el aplicar los ejecuta una persona: tú eres de solo lectura.',
+] as const
+
+function section(title: string, body: string[]): string {
+  return [`## ${title}`, ...body].join('\n')
+}
+
+function statementsBlock(data: MigrationRecovery): string[] {
+  if (data.statements.length === 0) {
+    return [
+      data.progress?.manifest_available === false
+        ? 'No hay manifiesto de sentencias para esta versión, así que no se conoce el detalle por sentencia.'
+        : 'No hay detalle por sentencia.',
+    ]
+  }
+  return data.statements.map((s) => {
+    const target = [s.object_type, s.object_name].filter(Boolean).join(' ')
+    const flags = [
+      s.destructive ? 'destructiva' : null,
+      s.op_group ? `se deshace junto con el grupo ${s.op_group}` : null,
+      s.reversible ? null : 'sin reverso',
+    ].filter(Boolean)
+    return `- ${s.seq}. ${PROGRESS_STATE_SPEC[s.progress_state].label} · ${STATEMENT_KIND_LABEL[s.kind]}${
+      target ? ` · ${target}` : ''
+    }${flags.length > 0 ? ` · ${flags.join(', ')}` : ''}`
+  })
+}
+
+function attemptsBlock(data: MigrationRecovery): string[] {
+  if (data.attempts.length === 0) return ['Sin intentos registrados.']
+  return annotateAttempts(data.attempts).map((annotated) => {
+    const { attempt } = annotated
+    return `- ${plainTimestamp(attempt.at)} · ${attempt.actor_username ?? 'usuario no registrado'} · ${formatVersionLabel(
+      attempt.version,
+      attempt.version_name,
+    )} · ${describeAttemptOutcome(attempt)} · ${describeAttemptChange(annotated)}`
+  })
+}
+
+function otherDatabasesBlock(data: MigrationRecovery): string[] {
+  const { summary, items } = data.blueprint_databases
+  const lines = [
+    `Resumen: ${summary.total} base(s) · ${summary.up_to_date} al día · ${summary.behind} atrasada(s) · ${summary.never_applied} sin aplicar · ${summary.error} con error`,
+  ]
+  const failing = items.filter(
+    (i) => i.state === 'error' && i.managed_database_id !== data.managed_database_id,
+  )
+  if (failing.length > 0) {
+    lines.push(
+      `Otras bases con error: ${failing
+        .slice(0, 10)
+        .map((i) => `${i.name} (${i.environment_slug ?? 'sin entorno'})`)
+        .join(', ')}${failing.length > 10 ? ` y ${failing.length - 10} más` : ''}`,
+    )
+  }
+  return lines
+}
+
+function actionsBlock(data: MigrationRecovery): string[] {
+  const states = resolveActionStates(data)
+  const lines: string[] = []
+  for (const state of states) {
+    const guide = ACTION_GUIDE[state.key]
+    lines.push(
+      `### ${guide.buttonLabel}`,
+      state.available
+        ? 'Estado: DISPONIBLE ahora'
+        : `Estado: NO DISPONIBLE ahora: ${describeBlockedReason(state.reason)}`,
+      `- Dónde: ${guide.where}`,
+      `- Qué hace: ${guide.does}`,
+      `- Qué NO hace: ${guide.doesNot}`,
+      `- Riesgo: ${guide.risk}`,
+      '',
+    )
+  }
+  lines.pop()
+  return lines
+}
+
+function orderBlock(data: MigrationRecovery): string[] {
+  return buildRecoveryStages(data)
+    .filter((stage) => stage.step !== null)
+    .map((stage) => {
+      const status = stage.state.available
+        ? stage.isNext
+          ? 'DISPONIBLE ahora (siguiente paso)'
+          : 'DISPONIBLE ahora'
+        : `NO DISPONIBLE ahora: ${describeBlockedReason(stage.state.reason)}`
+      return `${stage.step}. ${stage.guide.buttonLabel} — ${status}`
+    })
+}
+
+export function buildAiPrompt(data: MigrationRecovery): string {
+  return [
+    section('Tarea', [
+      'Diagnostica por qué falló una migración en una base de datos gestionada y guía a la persona para recuperarla. Esta tarea es de SOLO LECTURA: no apliques, no hagas stamp, no deshagas y no edites nada. Esas acciones las ejecuta la persona en la interfaz del gateway.',
+    ]),
+    section('Qué pasó y dónde falló', buildFailureLines(data)),
+    section('Sentencias de la versión', statementsBlock(data)),
+    section('Intentos recientes (el más reciente primero)', attemptsBlock(data)),
+    section('Otras bases del mismo blueprint', otherDatabasesBlock(data)),
+    section('Acciones de la interfaz y su estado actual', actionsBlock(data)),
+    section('Orden recomendado', orderBlock(data)),
+    section(
+      'Cómo debes comportarte',
+      BEHAVIOR.map((line) => `- ${line}`),
+    ),
+    section('Qué puedes consultar tú', [
+      'Con el MCP del gateway puedes verificar antes de recomendar (solo lectura):',
+      ...MCP_TOOLS.map(([tool, what]) => `- ${tool}: ${what}`),
+      'Nunca uses run_select sobre tablas de negocio.',
+    ]),
+    section(
+      'Hechos que debes respetar',
+      GUIDE_FACTS.map((line) => `- ${line}`),
+    ),
+  ].join('\n\n')
+}

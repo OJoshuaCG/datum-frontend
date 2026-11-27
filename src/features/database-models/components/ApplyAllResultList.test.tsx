@@ -13,7 +13,7 @@ function item(raw: Record<string, unknown>): ApplyAllItem {
   return applyAllItemSchema.parse(raw)
 }
 
-function mount(results: ApplyAllItem[]) {
+function mount(results: ApplyAllItem[], jobId?: number) {
   server.use(
     http.get(`${API}/auth/me`, () => HttpResponse.json({ data: meFixture({ role: 'owner' }) })),
     http.get(`${API}/authz/catalog`, () => HttpResponse.json({ data: CATALOG_FIXTURE })),
@@ -27,6 +27,7 @@ function mount(results: ApplyAllItem[]) {
       channelSlug={null}
       results={results}
       wasDryRun={false}
+      jobId={jobId}
     />,
   )
 }
@@ -48,5 +49,50 @@ describe('ApplyAllResultList', () => {
     const rows = screen.getAllByRole('listitem')
     expect(within(rows[0]!).getByText(/stock/)).toBeInTheDocument()
     expect(screen.getAllByText('Sin permiso').length).toBeGreaterThan(0)
+  })
+
+  it('en una base en cuarentena muestra la causa real y enlaza al panel conservando la ejecución', () => {
+    mount(
+      [
+        item({
+          managed_database_id: 7,
+          database_name: 'pedidos',
+          server_id: 3,
+          ok: false,
+          error: 'La base está en cuarentena.',
+          error_code: 'migration.database_quarantined',
+          last_failure: {
+            version: '0150',
+            version_name: 'índice de pedidos',
+            error: 'Duplicate key name idx',
+            error_code: 'engine.duplicate_key',
+            request_id: 'req-1',
+          },
+        }),
+      ],
+      12,
+    )
+
+    expect(screen.getByText(/Versión: 0150 «índice de pedidos»/)).toBeInTheDocument()
+    expect(screen.getByText(/ID de solicitud: req-1/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Recuperar esta base →' })).toHaveAttribute(
+      'href',
+      '/servers/3/databases/pedidos?tab=migrations&fix=0150&job=12',
+    )
+  })
+
+  it('un backend sin last_failure sigue ofreciendo la salida', () => {
+    mount([
+      item({
+        managed_database_id: 7,
+        database_name: 'pedidos',
+        ok: false,
+        error_code: 'migration.database_quarantined',
+      }),
+    ])
+    expect(screen.getByRole('link', { name: 'Recuperar esta base →' })).toHaveAttribute(
+      'href',
+      '/managed-databases/7/migrations',
+    )
   })
 })

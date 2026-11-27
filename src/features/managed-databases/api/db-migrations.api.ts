@@ -1,12 +1,14 @@
 import { fetchData, fetchPage, mutateData, type QueryParams } from '@/lib/api/client'
 import {
   migrationApplyResultSchema,
+  migrationRecoverySchema,
   migrationHistoryItemSchema,
   migrationRollbackResultSchema,
   migrationStampResultSchema,
   migrationStatusOutSchema,
   reconcilePartialResultSchema,
   type MigrationApplyResult,
+  type MigrationRecovery,
   type MigrationHistoryItem,
   type MigrationRollbackResult,
   type MigrationStampResult,
@@ -24,6 +26,17 @@ export function getMigrationStatus(
   signal?: AbortSignal,
 ): Promise<MigrationStatusOut> {
   return fetchData(`${base(dbId)}/status`, migrationStatusOutSchema, { signal })
+}
+
+/**
+ * `GET .../migrations/recovery` — diagnóstico de una base con migración fallida. SOLO LECTURA y
+ * sin conexión al motor destino: todo sale de la BD del gateway.
+ */
+export function getMigrationRecovery(
+  dbId: number,
+  signal?: AbortSignal,
+): Promise<MigrationRecovery> {
+  return fetchData(`${base(dbId)}/recovery`, migrationRecoverySchema, { signal })
 }
 
 export interface ApplyOptions {

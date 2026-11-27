@@ -16,6 +16,7 @@ import {
   Callout,
   Card,
   CardContent,
+  Checkbox,
   DataTable,
   Combobox,
   EmptyState,
@@ -41,6 +42,7 @@ import {
   type OnFailureMode,
   type PartialApplicationEntry,
 } from '@/lib/contracts'
+import { useEnvironmentMap } from '@/features/environments'
 import { useAllModelMigrations } from '@/features/database-models/hooks/use-model-migrations'
 import { OnFailureSelect } from '@/features/database-models/components/OnFailureSelect'
 import { splitCaptureVersions } from '@/features/database-models/capture'
@@ -58,6 +60,10 @@ import { ManagedDatabaseFormModal } from './ManagedDatabaseFormModal'
 import { historyStatusSpec } from '../history-badges'
 import { MigrationHistoryPanel } from './MigrationHistoryPanel'
 import { ReconcilePartialSection } from './ReconcilePartialSection'
+import { RecoveryPanel } from '../recovery/RecoveryPanel'
+import { requiresTypedName } from '../recovery/recovery-confirm'
+import { StageConfirmDialog } from '../recovery/StageConfirmDialog'
+import { parseFixParam, RECOVERY_FIX_PARAM } from '../recovery/recovery-links'
 import {
   DatabaseDestructiveSection,
   DestructiveApprovalsPanel,
@@ -65,6 +71,14 @@ import {
   destructiveBlockedMessage,
   scrollToApprovals,
 } from '@/features/destructive-approvals'
+
+/**
+ * Ref estable que lleva su nodo a la vista al montarse. Es función de módulo y no una lambda en el
+ * JSX para que React la invoque UNA vez (al montar) y no en cada render.
+ */
+function scrollIntoViewOnMount(node: HTMLElement | null): void {
+  if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'start' })
+}
 
 /** Motivo único para los `title` de los controles que el backend rechazaría con 409. */
 const NOT_PROVISIONED_HINT =
@@ -262,6 +276,22 @@ export function ManagedDatabaseMigrationsContent({
   const [stampUnreviewedCapture, setStampUnreviewedCapture] = useState<string[] | null>(null)
   // Tras un 429 (rate limit 10/min) bloqueamos el botón de stamp unos segundos (Item 9).
   const [stampCooldown, setStampCooldown] = useState(false)
+  /**
+   * El stamp se abrió desde «Limpiar el estado…» del panel «Recuperar». Es el MISMO diálogo, con la
+   * versión anterior y force ya elegidos, más una confirmación proporcional: casilla siempre, y el
+   * nombre de la base tecleado si el entorno bloquea destructivas.
+   */
+  const [stampFromRecovery, setStampFromRecovery] = useState(false)
+  const [stampAck, setStampAck] = useState(false)
+  const [stampTypedName, setStampTypedName] = useState('')
+  // Confirmación previa al «Aplicar de nuevo» del panel (el apply existente no tiene diálogo).
+  const [applyConfirmOpen, setApplyConfirmOpen] = useState(false)
+  /**
+   * El panel «Recuperar» se queda montado aunque la base salga de cuarentena en esta misma
+   * sesión: tras «Limpiar el estado…» faltan corregir el SQL y volver a aplicar, y desmontarlo en
+   * ese instante borraría justo la guía que sigue. Se activa al ver la cuarentena (o `?fix=`).
+   */
+  const [recoveryEngaged, setRecoveryEngaged] = useState(false)
   // Última entrada parcial vista para el `?reconcile=` actual: al ejecutar la reconciliación el
   // backend la borra de `partial_application[]`, y sin conservarla la sección se desmontaría justo
   // al terminar, llevándose el resultado que el admin necesita leer.
@@ -274,6 +304,7 @@ export function ManagedDatabaseMigrationsContent({
   // Asignar blueprint desde el vacío «Sin blueprint»: es el formulario de edición de la base.
   const [assignModelOpen, setAssignModelOpen] = useState(false)
 
+  const environments = useEnvironmentMap()
   const db = useManagedDatabase(databaseId, true)
   const modelId = db.data?.model_id ?? 0
   const hasModel = modelId > 0
@@ -341,6 +372,11 @@ export function ManagedDatabaseMigrationsContent({
   const canRollback = confirmVersion.length > 0 && confirmVersion === currentVersion && !hasPartial
 
   const isQuarantined = database.status === 'error' && !recovered
+  const typedNameRequired = requiresTypedName(database.environment_id, environments)
+  const fixParam = parseFixParam(searchParams.get(RECOVERY_FIX_PARAM))
+  if (!recoveryEngaged && (database.status === 'error' || fixParam !== null)) {
+    setRecoveryEngaged(true)
+  }
   // La BD figura en el inventario pero NO existe en el motor: registrada sin aprovisionar, o
   // borrada por fuera. Se lee del backend (plano físico) y no del `status` de la fila, que está
   // rancio en las dos direcciones. Mientras dure, `pending_count` cuenta TODAS las versiones del
@@ -450,6 +486,24 @@ export function ManagedDatabaseMigrationsContent({
     setStampPurge(false)
     setStampUnreviewedCapture(null)
     setStampFallbackError(null)
+    setStampFromRecovery(false)
+    setStampAck(false)
+    setStampTypedName('')
+    setStampOpen(true)
+  }
+
+  /** «Limpiar el estado…»: stamp a la versión anterior con force, por el diálogo de siempre. */
+  const openStampForRecovery = () => {
+    const previous = currentVersion
+    if (!previous) return
+    setStampVersion(previous)
+    setStampForce(true)
+    setStampPurge(false)
+    setStampUnreviewedCapture(null)
+    setStampFallbackError(null)
+    setStampFromRecovery(true)
+    setStampAck(false)
+    setStampTypedName('')
     setStampOpen(true)
   }
 
@@ -763,6 +817,31 @@ export function ManagedDatabaseMigrationsContent({
                 </div>
               )}
 
+              {/* Panel «Recuperar»: arriba de las acciones de siempre. Cada etapa dispara un flujo
+                  que ya existe en esta pantalla; no hay lógica de recuperación propia acá. */}
+              {hasModel && recoveryEngaged && (
+                <RecoveryPanel
+                  databaseId={databaseId}
+                  canExecute={
+                    applyGuard.allowed && !isArchived && !notProvisioned && !hasOrphanAccounting
+                  }
+                  executeBlockedId={!applyGuard.allowed ? accessNoticeId : undefined}
+                  blockedNote={
+                    isArchived
+                      ? 'Base archivada: es de solo lectura, las etapas están deshabilitadas.'
+                      : notProvisioned
+                        ? NOT_PROVISIONED_HINT
+                        : hasOrphanAccounting
+                          ? ORPHAN_BLOCK_REASON
+                          : null
+                  }
+                  isApplying={apply.isPending}
+                  onReconcile={(version) => openReconcile(version)}
+                  onClearState={openStampForRecovery}
+                  onApply={() => setApplyConfirmOpen(true)}
+                />
+              )}
+
               {/* Recuperación de cuarentena (Cambio 4) */}
               {isQuarantined && (
                 <div className="flex flex-col gap-3 rounded-lg border border-error/40 bg-error/5 p-4">
@@ -1031,13 +1110,16 @@ export function ManagedDatabaseMigrationsContent({
 
               {/* Reconciliación (§9): `key` por versión para arrancar con estado fresco por entrada */}
               {reconcileEntry && (
-                <ReconcilePartialSection
-                  key={reconcileEntry.version}
-                  dbId={databaseId}
-                  scope={target}
-                  entry={reconcileEntry}
-                  onClose={closeReconcile}
-                />
+                // El panel «Recuperar» queda arriba: al pulsar «Deshacer lo aplicado…» la sección
+                // aparece más abajo y hay que llevarla a la vista o parece que no pasó nada.
+                <div key={reconcileEntry.version} ref={scrollIntoViewOnMount}>
+                  <ReconcilePartialSection
+                    dbId={databaseId}
+                    scope={target}
+                    entry={reconcileEntry}
+                    onClose={closeReconcile}
+                  />
+                </div>
               )}
 
               {isArchived && (
@@ -1585,6 +1667,22 @@ export function ManagedDatabaseMigrationsContent({
         </>
       )}
 
+      {applyConfirmOpen && (
+        <StageConfirmDialog
+          onClose={() => setApplyConfirmOpen(false)}
+          onConfirm={() => {
+            setApplyConfirmOpen(false)
+            runApply({ dryRun: false })
+          }}
+          title="Aplicar de nuevo 🔌"
+          description={`Aplica las versiones pendientes sobre «${database.name}» en el motor real.`}
+          confirmLabel="Aplicar"
+          databaseName={database.name}
+          typedNameRequired={typedNameRequired}
+          ackLabel="Corregí la versión y entiendo que esto ejecuta SQL en el motor"
+        />
+      )}
+
       {/* Stamp (Cambio 4): sigue siendo modal — es una acción corta con doble confirmación */}
       <Modal
         open={stampOpen}
@@ -1607,7 +1705,13 @@ export function ManagedDatabaseMigrationsContent({
               isLoading={stamp.isPending}
               // El diálogo también se abre solo, precargado por `?stamp=`: sin la guarda acá,
               // ese camino esquivaría la del botón de la cabecera.
-              disabled={!stampValid || stampCooldown || !stampGuard.allowed}
+              disabled={
+                !stampValid ||
+                stampCooldown ||
+                !stampGuard.allowed ||
+                (stampFromRecovery &&
+                  (!stampAck || (typedNameRequired && stampTypedName !== database.name)))
+              }
               aria-describedby={stampGuard.describedBy}
             >
               Marcar versión
@@ -1616,6 +1720,34 @@ export function ManagedDatabaseMigrationsContent({
         }
       >
         <div className="flex flex-col gap-3">
+          {/* Origen «Limpiar el estado…» del panel «Recuperar»: dice qué hace y qué NO hace, y pide
+              una confirmación proporcional al entorno antes de habilitar el botón. */}
+          {stampFromRecovery && (
+            <div className="flex flex-col gap-3 rounded-lg border border-warning/40 bg-warning/5 p-3 text-xs">
+              <p className="text-foreground">
+                <strong>Limpiar el estado</strong> marca la base en la versión anterior a la que
+                falló, con force. Borra el avance guardado y la cuarentena, pero{' '}
+                <strong>no deshace nada</strong>: lo que la migración alcanzó a crear sigue en la
+                base.
+              </p>
+              <Checkbox
+                label="Entiendo que esto no deshace nada"
+                checked={stampAck}
+                onChange={(event) => setStampAck(event.target.checked)}
+              />
+              {typedNameRequired && (
+                <Input
+                  label={`Escribí «${database.name}» para confirmar`}
+                  hint="Este entorno protege las migraciones destructivas: se pide el nombre de la base."
+                  value={stampTypedName}
+                  onChange={(event) => setStampTypedName(event.target.value)}
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                />
+              )}
+            </div>
+          )}
           {/* Precarga desde el informe de contabilidad del blueprint. Se anuncia porque el
               diálogo se abre solo con una versión ya elegida: sin decir de dónde salió, parece
               un valor que el usuario puso y no recuerda. */}
