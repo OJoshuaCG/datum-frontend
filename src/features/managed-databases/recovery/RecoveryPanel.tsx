@@ -10,6 +10,7 @@ import { AttemptsTable } from './AttemptsTable'
 import { BlueprintDatabasesBlock } from './BlueprintDatabasesBlock'
 import { FailureSummaryBlock } from './FailureSummaryBlock'
 import { buildRecoveryStages } from './recovery-actions-guide'
+import { buildDiagnosis } from './recovery-diagnosis'
 import {
   blueprintPath,
   editVersionPath,
@@ -174,9 +175,19 @@ function PanelBody({
   handlers: Omit<RecoveryStageHandlers, 'editHref'>
 }) {
   const editTarget = data.failure?.version ?? data.progress?.version ?? ''
+  const diagnosis = buildDiagnosis(data)
   return (
     <>
       <FailureSummaryBlock data={data} />
+      {diagnosis && (
+        <Callout tone="warning" title={diagnosis.title}>
+          <ul className="flex list-disc flex-col gap-1 pl-4">
+            {diagnosis.lines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </Callout>
+      )}
       <StatementList
         statements={data.statements}
         manifestAvailable={data.progress?.manifest_available ?? null}
@@ -187,6 +198,7 @@ function PanelBody({
         canExecute={canExecute}
         executeBlockedId={executeBlockedId}
         isApplying={isApplying}
+        stageNotes={diagnosis?.stageNotes}
         editHref={editVersionPath(data.blueprint.id, editTarget)}
         {...handlers}
       />

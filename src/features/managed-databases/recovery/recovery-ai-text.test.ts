@@ -80,3 +80,18 @@ describe('buildAiPrompt', () => {
     expect(noManifest).toMatch(/No hay manifiesto de sentencias/)
   })
 })
+
+describe('buildAiPrompt · error «ya existe»', () => {
+  const base = makeRecovery()
+  const data = makeRecovery({ failure: { ...base.failure!, error_code: 'engine.duplicate_object' } })
+  const text = buildAiPrompt(data)
+
+  it('incluye la lectura del error y el aviso de la etapa que la pantalla marca', () => {
+    expect(text).toContain('## Lo que falló ya existe en la base')
+    expect(text).toMatch(/Repetir el mismo SQL falla/)
+  })
+
+  it('sin ese error no agrega la sección', () => {
+    expect(buildAiPrompt(makeRecovery())).not.toContain('Lo que falló ya existe')
+  })
+})

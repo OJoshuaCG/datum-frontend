@@ -1,3 +1,4 @@
+import { buildDiagnosis, type RecoveryDiagnosis } from './recovery-diagnosis'
 import type { MigrationRecovery } from '@/lib/contracts'
 import { formatVersionLabel } from '@/lib/utils'
 import {
@@ -132,7 +133,7 @@ function actionsBlock(data: MigrationRecovery): string[] {
   return lines
 }
 
-function orderBlock(data: MigrationRecovery): string[] {
+function orderBlock(data: MigrationRecovery, diagnosis: RecoveryDiagnosis | null): string[] {
   return buildRecoveryStages(data)
     .filter((stage) => stage.step !== null)
     .map((stage) => {
@@ -141,21 +142,24 @@ function orderBlock(data: MigrationRecovery): string[] {
           ? 'DISPONIBLE ahora (siguiente paso)'
           : 'DISPONIBLE ahora'
         : `NO DISPONIBLE ahora: ${describeBlockedReason(stage.state.reason)}`
-      return `${stage.step}. ${stage.guide.buttonLabel} — ${status}`
+      const note = diagnosis?.stageNotes[stage.guide.key]
+      return `${stage.step}. ${stage.guide.buttonLabel} — ${status}${note ? ` · Ojo: ${note}` : ''}`
     })
 }
 
 export function buildAiPrompt(data: MigrationRecovery): string {
+  const diagnosis = buildDiagnosis(data)
   return [
     section('Tarea', [
       'Diagnostica por qué falló una migración en una base de datos gestionada y guía a la persona para recuperarla. Esta tarea es de SOLO LECTURA: no apliques, no hagas stamp, no deshagas y no edites nada. Esas acciones las ejecuta la persona en la interfaz del gateway.',
     ]),
     section('Qué pasó y dónde falló', buildFailureLines(data)),
+    ...(diagnosis ? [section(diagnosis.title, diagnosis.lines)] : []),
     section('Sentencias de la versión', statementsBlock(data)),
     section('Intentos recientes (el más reciente primero)', attemptsBlock(data)),
     section('Otras bases del mismo blueprint', otherDatabasesBlock(data)),
     section('Acciones de la interfaz y su estado actual', actionsBlock(data)),
-    section('Orden recomendado', orderBlock(data)),
+    section('Orden recomendado', orderBlock(data, diagnosis)),
     section(
       'Cómo debes comportarte',
       BEHAVIOR.map((line) => `- ${line}`),

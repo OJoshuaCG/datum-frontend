@@ -1,6 +1,7 @@
 import { useId } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge, Button, buttonClassName } from '@/components/ui'
+import type { RecoveryActionKey } from '@/lib/contracts'
 import { describeBlockedReason, type RecoveryStage } from './recovery-actions-guide'
 
 /** Qué hace cada botón de etapa. Los flujos viven en la pantalla de migraciones: acá solo se disparan. */
@@ -21,6 +22,8 @@ export interface RecoveryStagesProps extends RecoveryStageHandlers {
   /** `id` del aviso visible que explica por qué `canExecute` es `false`. */
   executeBlockedId?: string
   isApplying: boolean
+  /** Avisos extra por etapa (del diagnóstico del error); se pintan bajo la tarjeta. */
+  stageNotes?: Partial<Record<RecoveryActionKey, string>>
 }
 
 /**
@@ -50,6 +53,7 @@ function StageCard({
   canExecute,
   executeBlockedId,
   isApplying,
+  stageNotes,
   reconcileVersion,
   onReconcile,
   onClearState,
@@ -60,6 +64,7 @@ function StageCard({
   const { guide, state } = stage
   const blocked = !state.available
   const reason = blocked ? describeBlockedReason(state.reason) : null
+  const note = stageNotes?.[guide.key]
   // El enlace de edición no ejecuta nada: navega al blueprint, que tiene sus propios guards.
   const isLink = guide.key === 'edit_version'
   const disabled =
@@ -111,6 +116,7 @@ function StageCard({
           {reason}
         </p>
       )}
+      {note && <p className="text-xs text-warning">Ojo: {note}</p>}
     </li>
   )
 }
