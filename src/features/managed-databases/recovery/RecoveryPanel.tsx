@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ForbiddenState, isAccessForbidden } from '@/features/auth'
-import { buttonClassName, Callout, ErrorState } from '@/components/ui'
+import { buttonClassName, Callout, ErrorState, TabButton } from '@/components/ui'
 import { toApiError } from '@/lib/api/errors'
 import { RECOVERY_NO_BLUEPRINT_CODE, type MigrationRecovery } from '@/lib/contracts'
+import type { AgentAccessState } from '../agent-access'
 import { useMigrationRecovery, useVerifyMigrationRecovery } from '../hooks/use-db-migrations'
 import { AiTextSection } from './AiTextSection'
 import { AttemptsTable } from './AttemptsTable'
@@ -33,6 +34,8 @@ export interface RecoveryPanelProps extends Omit<RecoveryStageHandlers, 'editHre
   isApplying: boolean
   /** Motivo visible cuando la pantalla impide ejecutar (archivada, sin aprovisionar…). */
   blockedNote?: string | null
+  /** Si la IA puede leer esta base por el MCP: el texto para IA lo dice. */
+  agentAccess?: AgentAccessState
 }
 
 /**
@@ -53,6 +56,7 @@ export function RecoveryPanel({
   executeBlockedId,
   isApplying,
   blockedNote,
+  agentAccess,
   ...handlers
 }: RecoveryPanelProps) {
   const query = useMigrationRecovery(databaseId, true)
@@ -161,6 +165,7 @@ export function RecoveryPanel({
           isApplying={isApplying}
           handlers={handlers}
           verify={verify}
+          agentAccess={agentAccess}
         />
       )}
       {query.isFetching && !query.isLoading && (
@@ -180,6 +185,7 @@ function PanelBody({
   isApplying,
   handlers,
   verify,
+  agentAccess,
 }: {
   data: MigrationRecovery
   stages: ReturnType<typeof buildRecoveryStages>
@@ -188,35 +194,69 @@ function PanelBody({
   isApplying: boolean
   handlers: Omit<RecoveryStageHandlers, 'editHref'>
   verify: ReturnType<typeof useVerifyMigrationRecovery>
+  agentAccess?: AgentAccessState
 }) {
   const editTarget = data.failure?.version ?? data.progress?.version ?? ''
   const diagnosis = buildDiagnosis(data)
+  // Dos agrupaciones, y solo dos: «Qué pasó» junto al «Texto para una IA» que lo cuenta, e
+  // «Intentos» junto al estado de las demás bases. El resto de los bloques conserva su orden.
+  const [whatTab, setWhatTab] = useState<'what' | 'ai'>('what')
+  const [moreTab, setMoreTab] = useState<'attempts' | 'databases'>('attempts')
   return (
     <>
-      <FailureSummaryBlock data={data} />
-      {diagnosis && (
-        <Callout tone="warning" title={diagnosis.title}>
-          <ul className="flex list-disc flex-col gap-1 pl-4">
-            {diagnosis.lines.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-          {diagnosis.readOnlyQueries.length > 0 && (
-            <div className="mt-3 flex flex-col gap-1.5">
-              <p className="font-medium">
-                Consultas de solo lectura para ver qué hay en la base (Consola SQL sobre esta base)
-              </p>
-              <CopyableText
-                text={diagnosis.readOnlyQueries.join('\n')}
-                label="Consultas de solo lectura"
-              />
-            </div>
-          )}
-        </Callout>
-      )}
+      <section className="flex flex-col gap-3" aria-label="Qué pasó">
+        <div
+          className="flex flex-wrap gap-1 border-b border-border"
+          role="tablist"
+          aria-label="Qué pasó y texto para una IA"
+        >
+          <TabButton active={whatTab === 'what'} onClick={() => setWhatTab('what')}>
+            Qué pasó y dónde falló
+          </TabButton>
+          <TabButton active={whatTab === 'ai'} onClick={() => setWhatTab('ai')}>
+            Texto para una IA
+          </TabButton>
+        </div>
+        {whatTab === 'what' ? (
+          <div role="tabpanel" aria-label="Qué pasó y dónde falló" className="flex flex-col gap-3">
+            <FailureSummaryBlock data={data} showHeading={false} />
+            {diagnosis && (
+              <Callout tone="warning" title={diagnosis.title}>
+                <ul className="flex list-disc flex-col gap-1 pl-4">
+                  {diagnosis.lines.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+                {diagnosis.readOnlyQueries.length > 0 && (
+                  <div className="mt-3 flex flex-col gap-1.5">
+                    <p className="font-medium">
+                      Consultas de solo lectura para ver qué hay en la base (Consola SQL sobre esta
+                      base)
+                    </p>
+                    <CopyableText
+                      text={diagnosis.readOnlyQueries.join('\n')}
+                      label="Consultas de solo lectura"
+                    />
+                  </div>
+                )}
+              </Callout>
+            )}
+          </div>
+        ) : (
+          <div role="tabpanel" aria-label="Texto para una IA">
+            <AiTextSection
+              data={data}
+              verification={verify.data}
+              agentAccess={agentAccess}
+              showHeading={false}
+            />
+          </div>
+        )}
+      </section>
       <StatementList
         statements={data.statements}
-        manifestAvailable={data.progress?.manifest_available ?? null}
+        truncated={data.statements_truncated}
+        versionHref={editTarget ? editVersionPath(data.blueprint.id, editTarget) : null}
       />
       <SchemaVerificationBlock
         version={editTarget || null}
@@ -239,9 +279,29 @@ function PanelBody({
         editHref={editVersionPath(data.blueprint.id, editTarget)}
         {...handlers}
       />
-      <AttemptsTable attempts={data.attempts} />
-      <BlueprintDatabasesBlock data={data} />
-      <AiTextSection data={data} verification={verify.data} />
+      <section className="flex flex-col gap-3" aria-label="Más detalle">
+        <div
+          className="flex flex-wrap gap-1 border-b border-border"
+          role="tablist"
+          aria-label="Intentos y estado de las bases"
+        >
+          <TabButton active={moreTab === 'attempts'} onClick={() => setMoreTab('attempts')}>
+            Intentos y acciones
+          </TabButton>
+          <TabButton active={moreTab === 'databases'} onClick={() => setMoreTab('databases')}>
+            Estado en todas las bases del blueprint
+          </TabButton>
+        </div>
+        {moreTab === 'attempts' ? (
+          <div role="tabpanel" aria-label="Intentos y acciones">
+            <AttemptsTable attempts={data.attempts} showHeading={false} />
+          </div>
+        ) : (
+          <div role="tabpanel" aria-label="Estado en todas las bases del blueprint">
+            <BlueprintDatabasesBlock data={data} showHeading={false} />
+          </div>
+        )}
+      </section>
     </>
   )
 }

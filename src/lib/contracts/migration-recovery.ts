@@ -85,6 +85,9 @@ export const RECOVERY_BLUEPRINT_DB_STATES = [
 ] as const
 export type RecoveryBlueprintDbState = (typeof RECOVERY_BLUEPRINT_DB_STATES)[number]
 
+/** Filtro de `GET .../recovery/databases?state=`. */
+export type RecoveryDatabaseStateFilter = RecoveryBlueprintDbState
+
 const versionRefSchema = z.object({
   version: z.string(),
   name: z.string().nullish(),
@@ -129,7 +132,15 @@ export const recoveryStatementSchema = z.object({
   destructive: z.boolean(),
   down_confirmed: z.boolean(),
   op_group: z.string().nullish(),
-  /** Siempre `not_checked` en esta fase; no se interpreta. */
+  /**
+   * SQL completo de la sentencia (recortado a 8000 caracteres con `sql_truncated`). Nulo en un
+   * gateway anterior a que el diagnóstico numerara las sentencias sin manifiesto.
+   */
+  sql: z.string().nullish(),
+  sql_truncated: z.boolean().optional().default(false),
+  /** `manifest`: fila del manifiesto (con tipo de objeto y reverso). `sql`: versión sin manifiesto. */
+  source: z.enum(['manifest', 'sql']).catch('sql').optional().default('sql'),
+  /** `not_checked` en el diagnóstico: la comprobación contra el esquema real se pide aparte. */
   verification: z.string().optional().default('not_checked'),
 })
 export type RecoveryStatement = z.infer<typeof recoveryStatementSchema>
@@ -174,6 +185,8 @@ export const recoveryBlueprintDatabasesSchema = z.object({
   }),
   /** Vacío si el solicitante no tiene `databases.read`: entonces solo vale el `summary`. */
   items: z.array(recoveryBlueprintDbSchema).optional().default([]),
+  /** Hay más bases que las de `items`: la lista completa es `GET .../recovery/databases`. */
+  items_truncated: z.boolean().optional().default(false),
 })
 export type RecoveryBlueprintDatabases = z.infer<typeof recoveryBlueprintDatabasesSchema>
 
@@ -210,6 +223,8 @@ export const migrationRecoverySchema = z.object({
   progress: recoveryProgressSchema.nullish(),
   sql_frozen: z.boolean(),
   statements: z.array(recoveryStatementSchema).optional().default([]),
+  /** La versión tiene más sentencias de las listadas (tope de 200). */
+  statements_truncated: z.boolean().optional().default(false),
   attempts: z.array(recoveryAttemptSchema).optional().default([]),
   blueprint_databases: recoveryBlueprintDatabasesSchema,
   actions: z.array(recoveryActionSchema).optional().default([]),
@@ -273,6 +288,12 @@ export const recoveryVerifySchema = z.object({
   verified_at: z.string(),
   truncated: z.boolean().default(false),
   all_present_same: z.boolean(),
+  /**
+   * Sentencias que YA están en el esquema real más allá de la que toca según el avance guardado:
+   * delatan que el avance va atrasado (el DDL no es transaccional y un intento previo pudo ejecutar
+   * más de lo que registró).
+   */
+  beyond_checkpoint: z.array(z.number().int()).optional().default([]),
   summary: z.object({
     total: z.number().int(),
     present_same: z.number().int(),

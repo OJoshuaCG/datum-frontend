@@ -77,6 +77,19 @@ export function SchemaVerificationBlock({
             comprobado a las {timeOf(shown.verified_at)}
             {shown.truncated && ' · la versión tiene más sentencias de las que se comprobaron'}
           </p>
+          {shown.beyond_checkpoint.length > 0 && (
+            <div
+              className="rounded-lg border border-warning/40 bg-warning/5 p-2 text-xs text-foreground"
+              role="alert"
+            >
+              <strong>El avance guardado va atrasado.</strong> La sentencia{' '}
+              {shown.beyond_checkpoint.length === 1 ? '' : 's '}
+              {shown.beyond_checkpoint.join(', ')} ya{' '}
+              {shown.beyond_checkpoint.length === 1 ? 'está' : 'están'} en la base aunque el avance
+              no la registre: un intento anterior pudo ejecutar más de lo que anotó (el DDL de MySQL
+              y MariaDB no es transaccional). No des por pendiente lo que ya existe.
+            </div>
+          )}
           <ol className="flex flex-col gap-1.5">
             {shown.statements.map((statement) => (
               <VerificationCard key={statement.seq} statement={statement} />

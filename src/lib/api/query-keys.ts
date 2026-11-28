@@ -143,6 +143,8 @@ export const queryKeys = {
     /** Panel «Recuperar» de una base en cuarentena. Cuelga de `migrations`: toda mutación de la
      *  base lo invalida con el mismo prefijo que ya usa `invalidateAfterRun`. */
     migrationRecovery: (id: number) => ['managed-databases', id, 'migrations', 'recovery'] as const,
+    migrationRecoveryDatabases: (id: number, params: Record<string, unknown>) =>
+      ['managed-databases', id, 'migrations', 'recovery', 'databases', params] as const,
     reconcilePreview: (id: number, version: string) =>
       ['managed-databases', id, 'migrations', 'reconcile-preview', version] as const,
     selectResults: (id: number, version: string) =>
@@ -337,5 +339,9 @@ export const queryKeys = {
     all: ['integration-tokens'] as const,
     list: (params: QueryParams) => ['integration-tokens', 'list', params] as const,
     ceiling: () => ['integration-tokens', 'ceiling'] as const,
+  },
+  /** Operaciones en segundo plano en curso (la barra de actividad global). */
+  operations: {
+    active: () => ['operations', 'active'] as const,
   },
 } as const

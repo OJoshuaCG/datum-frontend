@@ -1,4 +1,15 @@
 import { buildDiagnosis, type RecoveryDiagnosis } from './recovery-diagnosis'
+import {
+  ALREADY_EXISTS_TREE,
+  AI_ROLE,
+  classifyError,
+  DDL_NON_TRANSACTIONAL_FACT,
+  DO_NOT_PROPOSE,
+  PROCEDURE,
+  principles,
+  RESPONSE_FORMAT,
+  THINGS_TO_CATCH,
+} from './recovery-ai-playbook'
 import type { MigrationRecovery, RecoveryVerify } from '@/lib/contracts'
 import { formatVersionLabel } from '@/lib/utils'
 import {
@@ -47,7 +58,8 @@ export const GUIDE_FACTS = [
   'Con avance guardado (aplicación parcial) NO se puede editar el SQL de la versión (el servidor responde 409). Además, editarlo descarta el manifiesto de sentencias.',
   'Deshacer lo aplicado revierte SOLO lo que el avance guardado registra, con los reversos del manifiesto y en orden inverso. Los objetos que ya existían fuera de ese avance no se tocan. Algunos reversos borran datos. El dry run muestra el plan sin ejecutar nada y la ejecución exige escribir la versión.',
   'Limpiar el estado es un stamp a la versión anterior con force: borra el avance guardado y la cuarentena, pero NO deshace nada.',
-  'Marcar la versión que falló (stamp a esa versión) salta sentencias sin ejecutarlas. Solo es correcto si el esquema real ya tiene todo lo que la versión crea. En esta fase no está disponible.',
+  'Dar por hecha la sentencia mueve el avance guardado de la sentencia anterior a la que falló SIN ejecutarla; el servidor vuelve a leer el esquema real y solo avanza si lo comparado coincide. No sirve para la ÚLTIMA sentencia: ahí la salida es dar por aplicada la versión.',
+  'Marcar la versión que falló (stamp con force a esa versión) borra el avance guardado y la cuarentena sin ejecutar SQL. El servidor solo lo permite si comprobó que TODAS las sentencias coinciden con el esquema real; si alguna no coincide o no se pudo comprobar, lo rechaza.',
   'Orden con manifiesto: deshacer, corregir el SQL, aplicar. Sin manifiesto o sin avance: limpiar el estado, corregir el SQL de la versión si ese es el defecto, y aplicar. Si el error es «ya existe» (el objeto está en la base), NO es un defecto de la versión: hay que reconciliar la base (comprobar qué existe y dejarla como la versión espera) y reintentar con «Reintentar apply (force)».',
   'Si la corrección también falla: el apply deshace solo lo aplicado cuando todas las sentencias tienen reverso (la base queda limpia, sin cuarentena); si no, queda parcial y, tras editar el SQL, ya no hay manifiesto para deshacer.',
   '«Reintentar apply (force)» retoma en la sentencia siguiente a la última del avance guardado y REINTENTA la que falló; si el objeto que chocó sigue en la base, falla de nuevo en el mismo punto.',
@@ -60,15 +72,6 @@ export const SCHEMA_NOT_READ_FACT =
   'El gateway no ha leído el esquema real de la base en este diagnóstico: todo lo anterior sale de su propio registro. Lo que la migración alcanzó a crear hay que verificarlo con las consultas de solo lectura o con el botón «Comprobar esquema real».'
 export const SCHEMA_READ_FACT =
   'La persona ya pidió «Comprobar esquema real»: el resultado está en su sección. Úsalo como evidencia, recordando que «Coincide» es solo sobre lo comparado.'
-
-const BEHAVIOR = [
-  'Guía a la persona paso a paso, una etapa a la vez.',
-  'Propón SOLO acciones que estén DISPONIBLES ahora; si una no lo está, explica por qué y qué la desbloquea.',
-  'Nombra siempre el botón exacto tal como aparece en la interfaz.',
-  'Antes de cada paso, explica qué consecuencia tiene y qué NO hace.',
-  'Pide a la persona que confirme lo que ve en pantalla antes de continuar con la siguiente etapa; el panel se recalcula tras cada acción.',
-  'Recuerda que el stamp, el deshacer y el aplicar los ejecuta una persona: tú eres de solo lectura.',
-] as const
 
 function section(title: string, body: string[]): string {
   return [`## ${title}`, ...body].join('\n')
@@ -201,18 +204,32 @@ function verificationBlock(result: RecoveryVerify): string[] {
 }
 
 export interface BuildAiPromptOptions {
+  /** Si la IA puede leer esta base por el MCP (`closed`: no puede; el texto lo dice). */
+  agentAccess?: 'open' | 'closed' | 'blocked'
   /** Resultado de la comprobación contra el esquema real, si la persona ya la hizo. */
   verification?: RecoveryVerify
 }
 
 export function buildAiPrompt(data: MigrationRecovery, options: BuildAiPromptOptions = {}): string {
   const diagnosis = buildDiagnosis(data)
+  const errorClass = classifyError(data.failure?.error)
   return [
-    section('Tarea', [
-      'Diagnostica por qué falló una migración en una base de datos gestionada y guía a la persona para recuperarla. Esta tarea es de SOLO LECTURA: no apliques, no hagas stamp, no deshagas y no edites nada. Esas acciones las ejecuta la persona en la interfaz del gateway.',
-    ]),
+    section('Rol', [AI_ROLE]),
+    section(
+      'Principios',
+      principles(options.agentAccess).map((line, index) => `${index + 1}. ${line}`),
+    ),
+    section('Hecho clave: DDL no transaccional', [DDL_NON_TRANSACTIONAL_FACT]),
+    section(
+      'Procedimiento al recibir un fallo',
+      PROCEDURE.map((line, index) => `${index + 1}. ${line}`),
+    ),
     section('Qué pasó y dónde falló', buildFailureLines(data)),
+    ...(errorClass
+      ? [section('Clasificación de este error', [`${errorClass.title}. ${errorClass.text}`])]
+      : []),
     ...(diagnosis ? [section(diagnosis.title, diagnosis.lines)] : []),
+    ...(diagnosis ? [section('Árbol de decisión para «ya existe»', ALREADY_EXISTS_TREE)] : []),
     section('Sentencias de la versión', statementsBlock(data)),
     ...(options.verification
       ? [
@@ -227,14 +244,17 @@ export function buildAiPrompt(data: MigrationRecovery, options: BuildAiPromptOpt
     section('Acciones de la interfaz y su estado actual', actionsBlock(data, options.verification)),
     section('Orden recomendado', orderBlock(data, diagnosis, options.verification)),
     section(
-      'Cómo debes comportarte',
-      BEHAVIOR.map((line) => `- ${line}`),
+      'Qué NO proponer',
+      DO_NOT_PROPOSE.map((line) => `- ${line}`),
+    ),
+    section(
+      'Cosas que debes cazar',
+      THINGS_TO_CATCH.map((line) => `- ${line}`),
     ),
     section('Qué puedes consultar tú', [
       'Con el MCP del gateway puedes verificar antes de recomendar (solo lectura):',
       ...MCP_TOOLS.map(([tool, what]) => `- ${tool}: ${what}`),
       'Nunca uses run_select sobre tablas de negocio.',
-      'Si una herramienta responde mcp.database_not_opted_in o mcp.not_found, la base está cerrada a agentes (o fuera de tu proyecto): no insistas ni busques otra vía. Pide a la persona que ejecute las consultas de solo lectura de abajo en la Consola SQL de la plataforma y que te pegue el resultado.',
     ]),
     ...(diagnosis && diagnosis.readOnlyQueries.length > 0
       ? [
@@ -258,5 +278,6 @@ export function buildAiPrompt(data: MigrationRecovery, options: BuildAiPromptOpt
         (line) => `- ${line}`,
       ),
     ),
+    section('Formato de respuesta', RESPONSE_FORMAT),
   ].join('\n\n')
 }

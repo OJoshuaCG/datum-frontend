@@ -84,3 +84,15 @@ export const COMPARED_FIELD_LABEL: Record<string, string> = {
 export function labelCompared(fields: readonly string[]): string {
   return fields.map((f) => COMPARED_FIELD_LABEL[f] ?? f).join(', ')
 }
+
+/** Filtros de la lista de bases: el orden en que se ofrecen (primero lo que pide atención) y su rótulo. */
+export const DB_FILTER_OPTIONS: ReadonlyArray<{
+  state: RecoveryBlueprintDbState | null
+  label: string
+}> = [
+  { state: null, label: 'Todas' },
+  { state: 'error', label: 'Con error' },
+  { state: 'behind', label: 'Atrasadas' },
+  { state: 'never_applied', label: 'Sin aplicar' },
+  { state: 'up_to_date', label: 'Al día' },
+]

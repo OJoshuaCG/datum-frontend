@@ -3,6 +3,7 @@ import {
   migrationApplyResultSchema,
   migrationRecoverySchema,
   recoveryVerifySchema,
+  recoveryBlueprintDbSchema,
   recoverySkipResultSchema,
   recoveryMarkAppliedResultSchema,
   migrationHistoryItemSchema,
@@ -13,6 +14,7 @@ import {
   type MigrationApplyResult,
   type MigrationRecovery,
   type RecoveryVerify,
+  type RecoveryBlueprintDb,
   type RecoverySkipResult,
   type RecoveryMarkAppliedResult,
   type MigrationHistoryItem,
@@ -25,6 +27,22 @@ import {
 } from '@/lib/contracts'
 
 const base = (dbId: number) => `/managed-databases/${dbId}/migrations`
+
+/**
+ * `GET .../migrations/recovery/databases` — las BDs del blueprint, paginadas y filtrables, con las
+ * que tienen error primero. Sustituye a mandar la lista entera dentro del diagnóstico: crecía con
+ * cada base. Lectura sobre el inventario (no abre conexión a ningún motor); exige `databases.read`.
+ */
+export function getRecoveryDatabases(
+  dbId: number,
+  params: QueryParams,
+  signal?: AbortSignal,
+): Promise<Page<RecoveryBlueprintDb>> {
+  return fetchPage(`${base(dbId)}/recovery/databases`, recoveryBlueprintDbSchema, {
+    query: params,
+    signal,
+  })
+}
 
 /**
  * `POST .../migrations/recovery/verify` 🔌 (solo lectura) — comprueba contra el esquema REAL de la

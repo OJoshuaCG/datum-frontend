@@ -62,6 +62,7 @@ import { ManagedDatabaseFormModal } from './ManagedDatabaseFormModal'
 import { historyStatusSpec } from '../history-badges'
 import { MigrationHistoryPanel } from './MigrationHistoryPanel'
 import { ReconcilePartialSection } from './ReconcilePartialSection'
+import { resolveAgentAccessState } from '../agent-access'
 import { RecoveryPanel } from '../recovery/RecoveryPanel'
 import { requiresTypedName } from '../recovery/recovery-confirm'
 import { StageConfirmDialog } from '../recovery/StageConfirmDialog'
@@ -879,6 +880,7 @@ export function ManagedDatabaseMigrationsContent({
                   onReconcile={(version) => openReconcile(version)}
                   onClearState={openStampForRecovery}
                   onApply={() => setApplyConfirmOpen(true)}
+                  agentAccess={resolveAgentAccessState(database)}
                   onApplyForce={retryApplyForce}
                   onSkipStatement={(statement, version) => {
                     skipStatement.reset()

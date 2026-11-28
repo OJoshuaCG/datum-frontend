@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom'
 import { ErrorBoundary } from 'react-error-boundary'
 import { Spinner } from '@/components/ui'
 import { cn } from '@/lib/utils'
+import { ActivityBar } from '@/features/operations/ActivityBar'
 import { SodWarningsBanner } from '@/features/auth/components/SodWarningsBanner'
 import { BootstrapWindowBanner } from '@/features/auth/components/BootstrapWindowBanner'
 import { Sidebar } from './Sidebar'
@@ -88,6 +89,9 @@ export function AppShell() {
           onToggleSidebar={() => setCollapsed((value) => !value)}
           sidebarCollapsed={collapsed}
         />
+        {/* Fuera del `<main>` y pegada a la topbar: tiene que verse en CUALQUIER vista y al hacer
+            scroll, que es justo donde se perdía el avance de lo que se está ejecutando. */}
+        <ActivityBar />
         {/* Sin tope de ancho: el margen fijo (`max-w-7xl`) dejaba una franja en blanco enorme al
             colapsar el sidebar, en vez de aprovechar el espacio que el colapso libera. El
             padding solo sigue existiendo para separar el contenido de los bordes de la

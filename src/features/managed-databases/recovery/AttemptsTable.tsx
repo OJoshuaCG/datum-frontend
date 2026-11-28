@@ -14,7 +14,14 @@ import {
 const SHORT_CHECKSUM = 8
 
 /** Intentos y acciones. El orden (más reciente primero) es información del backend: no se ordena. */
-export function AttemptsTable({ attempts }: { attempts: RecoveryAttempt[] }) {
+export function AttemptsTable({
+  attempts,
+  showHeading = true,
+}: {
+  attempts: RecoveryAttempt[]
+  /** `false` cuando la pestaña que lo contiene ya lleva ese título. */
+  showHeading?: boolean
+}) {
   const rows = useMemo(() => annotateAttempts(attempts), [attempts])
   const columns = useMemo<ColumnDef<AnnotatedAttempt>[]>(
     () => [
@@ -82,7 +89,10 @@ export function AttemptsTable({ attempts }: { attempts: RecoveryAttempt[] }) {
 
   return (
     <section className="flex flex-col gap-2" aria-labelledby="recovery-attempts-title">
-      <h3 id="recovery-attempts-title" className="text-sm font-semibold text-foreground">
+      <h3
+        id="recovery-attempts-title"
+        className={showHeading ? 'text-sm font-semibold text-foreground' : 'sr-only'}
+      >
         Intentos y acciones
       </h3>
       <DataTable

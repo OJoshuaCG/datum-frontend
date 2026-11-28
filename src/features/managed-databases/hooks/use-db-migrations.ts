@@ -2,6 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { queryKeys } from '@/lib/api/query-keys'
 import { toApiError } from '@/lib/api/errors'
 import { useToast } from '@/lib/toast/use-toast'
+import { operationMeta } from '@/features/operations/operation-meta'
 import type { QueryParams } from '@/lib/api/client'
 import {
   isDryRunResult,
@@ -12,6 +13,7 @@ import {
   applyMigrations,
   getMigrationRecovery,
   verifyMigrationRecovery,
+  getRecoveryDatabases,
   skipRecoveryStatement,
   markRecoveryApplied,
   getMigrationStatus,
@@ -81,6 +83,9 @@ export function useApplyMigrations(dbId: number) {
   const queryClient = useQueryClient()
   const toast = useToast()
   return useMutation({
+    meta: operationMeta('Aplicando migraciones', dbId, {
+      ignoreWhen: (variables) => (variables as { dryRun?: boolean }).dryRun === true,
+    }),
     mutationFn: (options: ApplyOptions) => applyMigrations(dbId, options),
     onSuccess: (result) => {
       // Dry-run es una previsualización: no muta nada ni notifica.
@@ -145,6 +150,7 @@ export function useRollbackMigration(dbId: number) {
   const queryClient = useQueryClient()
   const toast = useToast()
   return useMutation({
+    meta: operationMeta('Revirtiendo migraciones', dbId),
     mutationFn: (options: RollbackOptions) => rollbackMigration(dbId, options),
     onSuccess: (result) => {
       // Un dry-run planifica y no revierte nada: ni se invalida ni se anuncia un rollback.
@@ -196,6 +202,7 @@ export function useStampMigration(dbId: number) {
   const queryClient = useQueryClient()
   const toast = useToast()
   return useMutation({
+    meta: operationMeta('Marcando versión (stamp)', dbId),
     mutationFn: (options: StampOptions) => stampMigration(dbId, options),
     onSuccess: (status, { version, force, purge }) => {
       invalidateAfterRun(queryClient)
@@ -268,6 +275,9 @@ export function useReconcilePartial(dbId: number) {
   const queryClient = useQueryClient()
   const toast = useToast()
   return useMutation({
+    meta: operationMeta('Deshaciendo lo aplicado a medias', dbId, {
+      ignoreWhen: (variables) => (variables as { dryRun?: boolean }).dryRun === true,
+    }),
     mutationFn: (options: Omit<ReconcilePartialOptions, 'dryRun'>) =>
       reconcilePartial(dbId, { ...options, dryRun: false }),
     onSuccess: (result) => {
@@ -346,6 +356,7 @@ export function usePurgeSelectResults(dbId: number, version: string) {
  */
 export function useVerifyMigrationRecovery(dbId: number) {
   return useMutation({
+    meta: operationMeta('Comprobando el esquema real', dbId),
     mutationFn: (version: string) => verifyMigrationRecovery(dbId, version),
   })
 }
@@ -359,6 +370,7 @@ export function useSkipRecoveryStatement(dbId: number) {
   const queryClient = useQueryClient()
   const toast = useToast()
   return useMutation({
+    meta: operationMeta('Dando por hecha una sentencia', dbId),
     mutationFn: ({ version, statement }: { version: string; statement: number }) =>
       skipRecoveryStatement(dbId, version, statement),
     onSuccess: (result) => {
@@ -376,10 +388,29 @@ export function useMarkRecoveryApplied(dbId: number) {
   const queryClient = useQueryClient()
   const toast = useToast()
   return useMutation({
+    meta: operationMeta('Dando la versión por aplicada', dbId),
     mutationFn: (version: string) => markRecoveryApplied(dbId, version),
     onSuccess: (_result, version) => {
       invalidateAfterRun(queryClient)
       toast.success('Versión dada por aplicada', `La BD quedó marcada en ${version}.`)
     },
+  })
+}
+
+/**
+ * Lista paginada de las bases del blueprint dentro de la recuperación. Se habilita SOLO al abrir la
+ * pestaña que la muestra (`enabled`): el diagnóstico ya trae el resumen y las primeras, y esta
+ * llamada es la que escala con el parque. `keepPreviousData` evita el parpadeo al paginar, filtrar
+ * o escribir en el buscador (`q` tiene que llegar YA amortiguado, con `useDebouncedValue`).
+ */
+export function useRecoveryDatabases(dbId: number, params: QueryParams, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.managedDatabases.migrationRecoveryDatabases(dbId, params),
+    queryFn: ({ signal }) => getRecoveryDatabases(dbId, params, signal),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
   })
 }

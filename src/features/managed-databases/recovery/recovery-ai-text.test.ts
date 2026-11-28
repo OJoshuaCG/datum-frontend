@@ -140,6 +140,7 @@ describe('buildAiPrompt · con la comprobación del esquema real', () => {
     verified_at: '2026-11-28T02:40:00',
     truncated: false,
     all_present_same: false,
+    beyond_checkpoint: [],
     summary: { total: 2, present_same: 1, present_different: 1, missing: 0, not_verifiable: 0 },
     statements: [
       {

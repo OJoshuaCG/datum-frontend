@@ -51,6 +51,7 @@ export function makeRecovery(overrides: Partial<MigrationRecovery> = {}): Migrat
       reason: null,
     },
     sql_frozen: false,
+    statements_truncated: false,
     statements: [
       stmt(1, 'applied', { kind: 'column', object_type: 'column', object_name: 'pedidos.fecha' }),
       stmt(2, 'applied', {
@@ -81,6 +82,7 @@ export function makeRecovery(overrides: Partial<MigrationRecovery> = {}): Migrat
     ],
     blueprint_databases: {
       source: 'inventory',
+      items_truncated: false,
       summary: { total: 3, up_to_date: 1, behind: 1, never_applied: 0, error: 1 },
       items: [
         {
@@ -135,6 +137,9 @@ function stmt(
     destructive: false,
     down_confirmed: true,
     op_group: null,
+    sql: `SENTENCIA ${seq}`,
+    sql_truncated: false,
+    source: 'manifest',
     verification: 'not_checked',
     ...extra,
   }
@@ -160,4 +165,19 @@ export function attempt(
     failed_statement_index: null,
     ...extra,
   }
+}
+
+/** Sentencia de una versión SIN manifiesto (`source: 'sql'`): sin reverso conocido. */
+export function sqlStatement(
+  seq: number,
+  progress_state: MigrationRecovery['statements'][number]['progress_state'],
+  sql: string,
+): MigrationRecovery['statements'][number] {
+  return stmt(seq, progress_state, {
+    sql,
+    sql_preview: sql,
+    source: 'sql',
+    reversible: false,
+    down_confirmed: false,
+  })
 }

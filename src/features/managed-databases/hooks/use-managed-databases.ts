@@ -3,6 +3,7 @@ import { queryKeys } from '@/lib/api/query-keys'
 import { invalidateDatabaseViews } from '../invalidate'
 import { toApiError } from '@/lib/api/errors'
 import { useToast } from '@/lib/toast/use-toast'
+import { operationMeta } from '@/features/operations/operation-meta'
 import type {
   AgentAccessIn,
   DataCredentialOut,
@@ -117,6 +118,13 @@ export function useProvisionManagedDatabase() {
   const queryClient = useQueryClient()
   const toast = useToast()
   return useMutation({
+    // La base solo se conoce al lanzar (`variables.id`): la barra de actividad la resuelve de ahí.
+    meta: operationMeta('Aprovisionando la base en el motor', 0, {
+      resolve: (variables) => {
+        const id = (variables as { id?: number } | undefined)?.id
+        return id == null ? null : { databaseId: id, href: `/managed-databases/${id}/migrations` }
+      },
+    }),
     mutationFn: ({ id, allowRecreate }: { id: number; allowRecreate?: boolean }) =>
       provisionManagedDatabase(id, { allowRecreate }),
     onSuccess: (result) => {

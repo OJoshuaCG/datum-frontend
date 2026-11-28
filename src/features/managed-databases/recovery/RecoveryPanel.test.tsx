@@ -5,7 +5,7 @@ import { http, HttpResponse } from 'msw'
 import { server } from '@/test/server'
 import { renderWithProviders } from '@/test/utils'
 import { RecoveryPanel } from './RecoveryPanel'
-import { makeRecovery } from './recovery-fixtures'
+import { makeRecovery, sqlStatement } from './recovery-fixtures'
 
 const URL = 'http://localhost/api/v1/managed-databases/7/migrations/recovery'
 
@@ -48,8 +48,12 @@ describe('RecoveryPanel', () => {
     expect(screen.queryByText('Esquema')).not.toBeInTheDocument()
 
     expect(screen.getByRole('heading', { name: 'Intentos y acciones' })).toBeInTheDocument()
-    // El resumen de las otras bases está siempre visible (no colapsado).
+    // «Intentos» y «Otras bases» comparten pestañas; el texto para una IA está junto a «Qué pasó».
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: 'Estado en todas las bases del blueprint' }))
+    // El resumen de las otras bases se ve antes de pedir la lista (no depende de la petición).
     expect(screen.getByText(/3 bases · 1 al día/)).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: 'Texto para una IA' }))
     const ai = screen.getByRole('textbox', { name: 'Texto para una IA' })
     expect((ai as HTMLTextAreaElement).value).toContain('SOLO LECTURA')
   })
@@ -92,11 +96,64 @@ describe('RecoveryPanel', () => {
     expect(screen.getByText('El estado cambió desde el enlace')).toBeInTheDocument()
   })
 
-  it('sin manifiesto muestra el vacío del detalle por sentencia', async () => {
+  it('sin sentencias que mostrar lo dice', async () => {
     mockRecovery(makeRecovery({ statements: [] }))
     renderPanel()
     const statements = await screen.findByRole('region', { name: 'Sentencia por sentencia' })
-    expect(within(statements).getByText(/No hay detalle por sentencia/)).toBeInTheDocument()
+    expect(within(statements).getByText(/No hay sentencias que mostrar/)).toBeInTheDocument()
+  })
+
+  it('sin manifiesto muestra el SQL numerado y avisa que no se conoce el reverso', async () => {
+    mockRecovery(
+      makeRecovery({
+        statements: [
+          sqlStatement(1, 'applied', 'CREATE TABLE t1 (id INT)'),
+          sqlStatement(2, 'failed_here', 'ALTER TABLE t1 ADD COLUMN a INT'),
+          sqlStatement(3, 'pending', 'ALTER TABLE t1 ADD INDEX ix (a)'),
+        ],
+      }),
+    )
+    renderPanel()
+    const statements = await screen.findByRole('region', { name: 'Sentencia por sentencia' })
+    // La sentencia que falló viene abierta, con su SQL completo; las demás, plegadas.
+    expect(within(statements).getByLabelText('SQL de la sentencia 2')).toHaveTextContent(
+      'ALTER TABLE t1 ADD COLUMN a INT',
+    )
+    expect(
+      within(statements).getByLabelText('SQL de la sentencia 2').closest('details'),
+    ).toHaveAttribute('open')
+    expect(
+      within(statements).getByLabelText('SQL de la sentencia 1').closest('details'),
+    ).not.toHaveAttribute('open')
+    expect(
+      within(statements).getByText(/no tiene manifiesto: las sentencias salen del SQL/),
+    ).toBeInTheDocument()
+    // No se repite «sin reverso» en cada tarjeta: se dice una sola vez.
+    expect(within(statements).queryByText('sin reverso')).not.toBeInTheDocument()
+  })
+
+  it('«Abrir todas» abre todas las sentencias y «Plegar» las cierra', async () => {
+    mockRecovery(makeRecovery())
+    const user = userEvent.setup()
+    renderPanel()
+    const statements = await screen.findByRole('region', { name: 'Sentencia por sentencia' })
+    await user.click(within(statements).getByRole('button', { name: 'Abrir todas' }))
+    for (const seq of [1, 2, 3, 4]) {
+      expect(
+        within(statements).getByLabelText(`SQL de la sentencia ${seq}`).closest('details'),
+      ).toHaveAttribute('open')
+    }
+    await user.click(within(statements).getByRole('button', { name: 'Plegar' }))
+    expect(
+      within(statements).getByLabelText('SQL de la sentencia 1').closest('details'),
+    ).not.toHaveAttribute('open')
+  })
+
+  it('enlaza a la versión completa en el blueprint', async () => {
+    mockRecovery(makeRecovery())
+    renderPanel()
+    const link = await screen.findByRole('link', { name: /Ver la versión en el blueprint/ })
+    expect(link).toHaveAttribute('href', '/database-models/11/migrations?version=0150')
   })
 
   it('con otra causa de cuarentena muestra un aviso y no el panel', async () => {

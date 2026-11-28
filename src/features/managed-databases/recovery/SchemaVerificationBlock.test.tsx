@@ -98,8 +98,30 @@ describe('Esquema real (comprobación bajo demanda)', () => {
     renderPanel()
     await userEvent.click(await screen.findByRole('button', { name: 'Comprobar esquema real' }))
     await screen.findByText('Coincide')
+    await userEvent.click(screen.getByRole('tab', { name: 'Texto para una IA' }))
     const ai = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Texto para una IA' })
     expect(ai.value).toContain('## Esquema real (comprobado por la persona)')
+  })
+
+  it('avisa si el avance guardado va atrasado (sentencias ya presentes más allá del avance)', async () => {
+    server.use(
+      http.post(VERIFY_URL, () =>
+        HttpResponse.json({ data: { ...VERIFY_RESPONSE, beyond_checkpoint: [3] } }),
+      ),
+    )
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Comprobar esquema real' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('El avance guardado va atrasado')
+    expect(alert).toHaveTextContent('La sentencia 3 ya está en la base')
+  })
+
+  it('sin atraso no muestra esa alerta', async () => {
+    server.use(http.post(VERIFY_URL, () => HttpResponse.json({ data: VERIFY_RESPONSE })))
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Comprobar esquema real' }))
+    await screen.findByText('Coincide')
+    expect(screen.queryByText(/va atrasado/)).not.toBeInTheDocument()
   })
 
   it('con un error del servidor lo muestra y no pinta resultados', async () => {
