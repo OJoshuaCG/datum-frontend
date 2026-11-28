@@ -49,7 +49,7 @@ export function listModelMigrations(
 export const FETCH_ALL_MIGRATIONS_MAX_PAGES = 40
 
 /**
- * Pagina `GET .../migrations` hasta agotar `has_next`.
+ * Pagina `GET .../migrations` hasta cubrir `pagination.pages` (la 1 primero; el resto en paralelo).
  *
  * Lo usan las superficies que necesitan el catálogo COMPLETO y para las que quedarse con una
  * página no es "ver menos" sino **calcular mal**: el aviso de captura del apply masivo, que
@@ -67,20 +67,20 @@ export async function fetchAllModelMigrations(
   modelId: number,
   signal?: AbortSignal,
 ): Promise<{ items: ModelMigrationSummary[]; truncated: boolean }> {
-  const items: ModelMigrationSummary[] = []
-  let page = 1
-  let truncated = false
-  for (;;) {
-    const result = await listModelMigrations(modelId, { page, size: PAGINATION.maxSize }, signal)
-    items.push(...result.items)
-    if (!result.pagination.has_next) break
-    if (page >= FETCH_ALL_MIGRATIONS_MAX_PAGES) {
-      truncated = true
-      break
-    }
-    page += 1
+  const first = await listModelMigrations(modelId, { page: 1, size: PAGINATION.maxSize }, signal)
+  const lastPage = Math.min(first.pagination.pages, FETCH_ALL_MIGRATIONS_MAX_PAGES)
+  // La página 1 dice cuántas hay: las demás no dependen una de otra, así que se piden en
+  // paralelo. En serie, ⌈versiones/50⌉ viajes encadenados (4 × 2–5 s con 158 versiones) crecían
+  // linealmente con cada versión nueva. `Promise.all` conserva el orden de las páginas.
+  const rest = await Promise.all(
+    Array.from({ length: Math.max(0, lastPage - 1) }, (_, index) =>
+      listModelMigrations(modelId, { page: index + 2, size: PAGINATION.maxSize }, signal),
+    ),
+  )
+  return {
+    items: [first, ...rest].flatMap((result) => result.items),
+    truncated: first.pagination.pages > FETCH_ALL_MIGRATIONS_MAX_PAGES,
   }
-  return { items, truncated }
 }
 
 /**

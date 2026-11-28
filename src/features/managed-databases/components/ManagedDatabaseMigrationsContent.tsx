@@ -349,7 +349,13 @@ export function ManagedDatabaseMigrationsContent({
   // COMPLETO, no una página: el stamp tiene que poder apuntar a cualquier versión, y con una
   // sola página ordenada ascendente un blueprint largo dejaba fuera justamente la punta —o sea
   // que no se podía stampear a la versión actual, que es el caso más habitual—.
-  const versions = useAllModelMigrations(modelId, hasModel)
+  //
+  // BAJO DEMANDA: el catálogo completo son ⌈versiones/50⌉ peticiones y esta pantalla se abre con
+  // frecuencia. Solo hace falta cuando hay algo que decidir con él: el diálogo del stamp está
+  // abierto, o hay versiones pendientes (el aviso de captura de SELECT se deriva de él). Una base
+  // al día que nadie va a stampear no lo pide.
+  const needsCatalog = stampOpen || (status.data?.pending_count ?? 0) > 0
+  const versions = useAllModelMigrations(modelId, hasModel && needsCatalog)
 
   if (db.isLoading) return <FullPageSpinner label="Cargando base de datos" />
   if (db.isError || !db.data) {
