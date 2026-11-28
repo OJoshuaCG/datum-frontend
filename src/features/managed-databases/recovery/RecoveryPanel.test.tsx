@@ -14,7 +14,14 @@ function mockRecovery(data: unknown) {
 }
 
 function renderPanel(route = '/', overrides: Partial<Parameters<typeof RecoveryPanel>[0]> = {}) {
-  const handlers = { onReconcile: vi.fn(), onClearState: vi.fn(), onApply: vi.fn() }
+  const handlers = {
+    onReconcile: vi.fn(),
+    onClearState: vi.fn(),
+    onApply: vi.fn(),
+    onApplyForce: vi.fn(),
+    onSkipStatement: vi.fn(),
+    onMarkApplied: vi.fn(),
+  }
   renderWithProviders(
     <RecoveryPanel databaseId={7} canExecute isApplying={false} {...handlers} {...overrides} />,
     { route },

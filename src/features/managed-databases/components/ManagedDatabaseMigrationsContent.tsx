@@ -49,6 +49,8 @@ import { splitCaptureVersions } from '@/features/database-models/capture'
 import { hasResolvablePartial, isPartialResolvable } from '../partial-application'
 import { useManagedDatabase } from '../hooks/use-managed-databases'
 import {
+  useMarkRecoveryApplied,
+  useSkipRecoveryStatement,
   useApplyMigrations,
   useMigrationStatus,
   useRollbackMigration,
@@ -286,6 +288,13 @@ export function ManagedDatabaseMigrationsContent({
   const [stampTypedName, setStampTypedName] = useState('')
   // Confirmación previa al «Aplicar de nuevo» del panel (el apply existente no tiene diálogo).
   const [applyConfirmOpen, setApplyConfirmOpen] = useState(false)
+  // «Dar por hecha la sentencia…» (la N a saltar) y «Marcar la versión que falló…»: confirmaciones
+  // de la recuperación de una deriva. Ambas las reverifica el servidor antes de mutar.
+  const [skipStatementTarget, setSkipStatementTarget] = useState<{
+    statement: number
+    version: string
+  } | null>(null)
+  const [markAppliedVersion, setMarkAppliedVersion] = useState<string | null>(null)
   /**
    * El panel «Recuperar» se queda montado aunque la base salga de cuarentena en esta misma
    * sesión: tras «Limpiar el estado…» faltan corregir el SQL y volver a aplicar, y desmontarlo en
@@ -344,6 +353,8 @@ export function ManagedDatabaseMigrationsContent({
   const apply = useApplyMigrations(databaseId)
   const rollback = useRollbackMigration(databaseId)
   const stamp = useStampMigration(databaseId)
+  const skipStatement = useSkipRecoveryStatement(databaseId)
+  const markApplied = useMarkRecoveryApplied(databaseId)
   // Catálogo de versiones del blueprint para poblar el selector del stamp (Cambio 4).
   //
   // COMPLETO, no una página: el stamp tiene que poder apuntar a cualquier versión, y con una
@@ -497,6 +508,29 @@ export function ManagedDatabaseMigrationsContent({
     setStampTypedName('')
     setStampOpen(true)
   }
+
+  /**
+   * «Reintentar apply (force)»: la MISMA acción para el aviso «En cuarentena» y para la etapa del
+   * panel «Recuperar». Con force sobre una base en cuarentena se retoma en la sentencia siguiente
+   * a la última del checkpoint y se REINTENTA la que falló; no se salta.
+   */
+  const retryApplyForce = () =>
+    apply.mutate(
+      { force: true, dryRun: false, onFailure },
+      {
+        onSuccess: (result) => {
+          setPreview(null)
+          setLastRun(result)
+          setCaptureGate(null)
+          // Si el apply forzado no falló, la BD sale de cuarentena (error→active).
+          if (!result.failed && !result.quarantined) setRecovered(true)
+        },
+        onError: (err) => {
+          setBaselineGateMsg(isBaselineGate409(err))
+          setCaptureGate(readCaptureGate409(err))
+        },
+      },
+    )
 
   /** «Limpiar el estado…»: stamp a la versión anterior con force, por el diálogo de siempre. */
   const openStampForRecovery = () => {
@@ -845,6 +879,15 @@ export function ManagedDatabaseMigrationsContent({
                   onReconcile={(version) => openReconcile(version)}
                   onClearState={openStampForRecovery}
                   onApply={() => setApplyConfirmOpen(true)}
+                  onApplyForce={retryApplyForce}
+                  onSkipStatement={(statement, version) => {
+                    skipStatement.reset()
+                    setSkipStatementTarget({ statement, version })
+                  }}
+                  onMarkApplied={(version) => {
+                    markApplied.reset()
+                    setMarkAppliedVersion(version)
+                  }}
                 />
               )}
 
@@ -885,24 +928,7 @@ export function ManagedDatabaseMigrationsContent({
                             ? NOT_PROVISIONED_HINT
                             : undefined
                       }
-                      onClick={() =>
-                        apply.mutate(
-                          { force: true, dryRun: false, onFailure },
-                          {
-                            onSuccess: (result) => {
-                              setPreview(null)
-                              setLastRun(result)
-                              setCaptureGate(null)
-                              // Si el apply forzado no falló, la BD sale de cuarentena (error→active).
-                              if (!result.failed && !result.quarantined) setRecovered(true)
-                            },
-                            onError: (err) => {
-                              setBaselineGateMsg(isBaselineGate409(err))
-                              setCaptureGate(readCaptureGate409(err))
-                            },
-                          },
-                        )
-                      }
+                      onClick={retryApplyForce}
                     >
                       Reintentar apply (force) 🔌
                     </Button>
@@ -1102,8 +1128,9 @@ export function ManagedDatabaseMigrationsContent({
                         {!isPartialResolvable(entry) && (
                           <p className="text-xs text-muted-foreground">
                             No hay vía automática. Salidas: <strong>reintentá el apply</strong>{' '}
-                            (retoma del checkpoint, desde la sentencia{' '}
-                            {entry.applied_statements + 1}), o arreglá el esquema a mano y declará
+                            (retoma del checkpoint y reintenta la sentencia{' '}
+                            {entry.applied_statements + 1}: si el error fue «ya existe», vuelve a
+                            fallar hasta reconciliar la base), o arreglá el esquema a mano y declará
                             la versión con <strong>stamp force</strong> (abajo, en «Marcar
                             versión»).
                           </p>
@@ -1686,6 +1713,47 @@ export function ManagedDatabaseMigrationsContent({
           databaseName={database.name}
           typedNameRequired={typedNameRequired}
           ackLabel="Corregí la versión y entiendo que esto ejecuta SQL en el motor"
+        />
+      )}
+
+      {skipStatementTarget !== null && (
+        <StageConfirmDialog
+          onClose={() => {
+            if (!skipStatement.isPending) setSkipStatementTarget(null)
+          }}
+          onConfirm={() =>
+            skipStatement.mutate(
+              { version: skipStatementTarget.version, statement: skipStatementTarget.statement },
+              { onSuccess: () => setSkipStatementTarget(null) },
+            )
+          }
+          title={`Dar por hecha la sentencia ${skipStatementTarget.statement}`}
+          description={`Mueve el avance guardado de «${database.name}» a la sentencia ${skipStatementTarget.statement} de la versión ${skipStatementTarget.version} SIN ejecutarla. El servidor vuelve a leer el esquema real y solo avanza si lo comparado coincide. Después sigue «Reintentar apply (force)».`}
+          confirmLabel="Dar por hecha"
+          databaseName={database.name}
+          typedNameRequired={typedNameRequired}
+          ackLabel="Comprobé el esquema real y entiendo que esto NO ejecuta la sentencia"
+          isLoading={skipStatement.isPending}
+          error={skipStatement.isError ? toApiError(skipStatement.error).message : null}
+        />
+      )}
+
+      {markAppliedVersion !== null && (
+        <StageConfirmDialog
+          onClose={() => {
+            if (!markApplied.isPending) setMarkAppliedVersion(null)
+          }}
+          onConfirm={() =>
+            markApplied.mutate(markAppliedVersion, { onSuccess: () => setMarkAppliedVersion(null) })
+          }
+          title={`Dar por aplicada la versión ${markAppliedVersion}`}
+          description={`Marca «${database.name}» en la versión ${markAppliedVersion} (stamp con force): borra el avance guardado y la cuarentena. El servidor vuelve a leer el esquema real y solo lo hace si TODAS las sentencias coinciden. No ejecuta SQL.`}
+          confirmLabel="Dar por aplicada"
+          databaseName={database.name}
+          typedNameRequired={typedNameRequired}
+          ackLabel="Comprobé el esquema real y entiendo que esto NO ejecuta SQL"
+          isLoading={markApplied.isPending}
+          error={markApplied.isError ? toApiError(markApplied.error).message : null}
         />
       )}
 

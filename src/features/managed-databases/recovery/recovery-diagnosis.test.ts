@@ -37,8 +37,12 @@ describe('buildDiagnosis', () => {
     const data = withFailureCode(ENGINE_DUPLICATE_OBJECT)
     expect(countOtherDbsWithVersion(data)).toBe(1)
     const diagnosis = buildDiagnosis(data)
-    expect(diagnosis?.stageNotes.edit_version).toMatch(/1 base ya la aplicó: editar el SQL las marca divergentes/)
-    expect(diagnosis?.lines.join(' ')).toMatch(/1 base más ya tiene esta versión aplicada: editar su SQL/)
+    expect(diagnosis?.stageNotes.edit_version).toMatch(
+      /1 base ya la aplicó: editar el SQL las marca divergentes/,
+    )
+    expect(diagnosis?.lines.join(' ')).toMatch(
+      /1 base más ya tiene esta versión aplicada: editar su SQL/,
+    )
   })
 
   it('sin otras bases en esa versión no menciona la edición', () => {

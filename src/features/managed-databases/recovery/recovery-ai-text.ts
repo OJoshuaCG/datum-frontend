@@ -1,5 +1,5 @@
 import { buildDiagnosis, type RecoveryDiagnosis } from './recovery-diagnosis'
-import type { MigrationRecovery } from '@/lib/contracts'
+import type { MigrationRecovery, RecoveryVerify } from '@/lib/contracts'
 import { formatVersionLabel } from '@/lib/utils'
 import {
   ACTION_GUIDE,
@@ -12,7 +12,13 @@ import {
   describeAttemptChange,
   describeAttemptOutcome,
 } from './recovery-attempts'
-import { PROGRESS_STATE_SPEC, STATEMENT_KIND_LABEL } from './recovery-vocab'
+import {
+  labelCompared,
+  NOT_VERIFIABLE_REASON_TEXT,
+  PROGRESS_STATE_SPEC,
+  STATEMENT_KIND_LABEL,
+  VERIFICATION_SPEC,
+} from './recovery-vocab'
 import { buildFailureLines, plainTimestamp } from './recovery-summary'
 
 /**
@@ -42,11 +48,18 @@ export const GUIDE_FACTS = [
   'Deshacer lo aplicado revierte SOLO lo que el avance guardado registra, con los reversos del manifiesto y en orden inverso. Los objetos que ya existían fuera de ese avance no se tocan. Algunos reversos borran datos. El dry run muestra el plan sin ejecutar nada y la ejecución exige escribir la versión.',
   'Limpiar el estado es un stamp a la versión anterior con force: borra el avance guardado y la cuarentena, pero NO deshace nada.',
   'Marcar la versión que falló (stamp a esa versión) salta sentencias sin ejecutarlas. Solo es correcto si el esquema real ya tiene todo lo que la versión crea. En esta fase no está disponible.',
-  'Orden con manifiesto: deshacer, corregir el SQL, aplicar. Sin manifiesto o sin avance: limpiar el estado, corregir el SQL (que sea repetible desde la sentencia 1) y aplicar.',
+  'Orden con manifiesto: deshacer, corregir el SQL, aplicar. Sin manifiesto o sin avance: limpiar el estado, corregir el SQL de la versión si ese es el defecto, y aplicar. Si el error es «ya existe» (el objeto está en la base), NO es un defecto de la versión: hay que reconciliar la base (comprobar qué existe y dejarla como la versión espera) y reintentar con «Reintentar apply (force)».',
   'Si la corrección también falla: el apply deshace solo lo aplicado cuando todas las sentencias tienen reverso (la base queda limpia, sin cuarentena); si no, queda parcial y, tras editar el SQL, ya no hay manifiesto para deshacer.',
+  '«Reintentar apply (force)» retoma en la sentencia siguiente a la última del avance guardado y REINTENTA la que falló; si el objeto que chocó sigue en la base, falla de nuevo en el mismo punto.',
+  'Editar el SQL de una versión que otras bases ya aplicaron NO corrige esas bases y las marca como divergentes de forma permanente; para una deriva en una sola base no es la vía.',
   '«IF NOT EXISTS» no es portable: MySQL 8 no lo soporta en ADD COLUMN ni en CREATE INDEX, y el SQL de MySQL y MariaDB es el mismo. No lo recomiendes sin comprobar los motores del blueprint.',
-  'El gateway no ha leído el esquema real de la base en este diagnóstico: todo lo anterior sale de su propio registro. Lo que la migración alcanzó a crear hay que verificarlo con las herramientas de consulta.',
 ] as const
+
+/** Hecho que depende de si la persona ya pidió «Comprobar esquema real». */
+export const SCHEMA_NOT_READ_FACT =
+  'El gateway no ha leído el esquema real de la base en este diagnóstico: todo lo anterior sale de su propio registro. Lo que la migración alcanzó a crear hay que verificarlo con las consultas de solo lectura o con el botón «Comprobar esquema real».'
+export const SCHEMA_READ_FACT =
+  'La persona ya pidió «Comprobar esquema real»: el resultado está en su sección. Úsalo como evidencia, recordando que «Coincide» es solo sobre lo comparado.'
 
 const BEHAVIOR = [
   'Guía a la persona paso a paso, una etapa a la vez.',
@@ -112,8 +125,8 @@ function otherDatabasesBlock(data: MigrationRecovery): string[] {
   return lines
 }
 
-function actionsBlock(data: MigrationRecovery): string[] {
-  const states = resolveActionStates(data)
+function actionsBlock(data: MigrationRecovery, verification?: RecoveryVerify): string[] {
+  const states = resolveActionStates(data, { verification })
   const lines: string[] = []
   for (const state of states) {
     const guide = ACTION_GUIDE[state.key]
@@ -133,8 +146,13 @@ function actionsBlock(data: MigrationRecovery): string[] {
   return lines
 }
 
-function orderBlock(data: MigrationRecovery, diagnosis: RecoveryDiagnosis | null): string[] {
-  return buildRecoveryStages(data)
+function orderBlock(
+  data: MigrationRecovery,
+  diagnosis: RecoveryDiagnosis | null,
+  verification?: RecoveryVerify,
+): string[] {
+  const manualFirst = diagnosis?.manualReconcileFirst === true
+  const lines = buildRecoveryStages(data, { manualReconcileFirst: manualFirst, verification })
     .filter((stage) => stage.step !== null)
     .map((stage) => {
       const status = stage.state.available
@@ -143,11 +161,51 @@ function orderBlock(data: MigrationRecovery, diagnosis: RecoveryDiagnosis | null
           : 'DISPONIBLE ahora'
         : `NO DISPONIBLE ahora: ${describeBlockedReason(stage.state.reason)}`
       const note = diagnosis?.stageNotes[stage.guide.key]
-      return `${stage.step}. ${stage.guide.buttonLabel} — ${status}${note ? ` · Ojo: ${note}` : ''}`
+      // Con reconciliación manual primero, los pasos de la interfaz van DESPUÉS del paso a mano.
+      const step = manualFirst ? (stage.step ?? 0) + 1 : stage.step
+      return `${step}. ${stage.guide.buttonLabel} — ${status}${note ? ` · Ojo: ${note}` : ''}`
     })
+  return manualFirst
+    ? [
+        '1. Reconciliar la base A MANO (fuera de los botones): ver «Reconciliación manual» — es el siguiente paso; ninguna etapa de la interfaz lo sustituye.',
+        ...lines,
+      ]
+    : lines
 }
 
-export function buildAiPrompt(data: MigrationRecovery): string {
+/** Resultado de «Comprobar esquema real» para la IA: lo que la persona ya midió, sin credenciales. */
+function verificationBlock(result: RecoveryVerify): string[] {
+  const lines = [
+    `Comprobado a las ${plainTimestamp(result.verified_at)} sobre «${result.database_name}», versión ${result.version}: ${result.summary.present_same} coinciden · ${result.summary.present_different} difieren · ${result.summary.missing} no existen · ${result.summary.not_verifiable} sin comprobar.`,
+  ]
+  for (const statement of result.statements) {
+    const spec = VERIFICATION_SPEC[statement.verification]
+    const parts = [
+      `- Sentencia ${statement.seq}: ${spec.label}`,
+      statement.objects.length > 0 ? statement.objects.join(', ') : null,
+      statement.checkpoint_applied === true ? 'ya está en el avance guardado' : null,
+      statement.reason ? (NOT_VERIFIABLE_REASON_TEXT[statement.reason] ?? statement.reason) : null,
+      ...statement.differences.map(
+        (d) =>
+          `${d.object} · ${labelCompared([d.field])}: esperado ${d.expected || '—'}, hay ${d.actual || '—'}`,
+      ),
+    ].filter(Boolean)
+    lines.push(parts.join(' · '))
+  }
+  const compared = [...new Set(result.statements.flatMap((s) => s.compared))]
+  const notCompared = [...new Set(result.statements.flatMap((s) => s.not_compared))]
+  lines.push(
+    `«Coincide» es solo sobre lo comparado${compared.length ? ` (${labelCompared(compared)})` : ''}.${notCompared.length ? ` No se comparó: ${labelCompared(notCompared)}.` : ''}`,
+  )
+  return lines
+}
+
+export interface BuildAiPromptOptions {
+  /** Resultado de la comprobación contra el esquema real, si la persona ya la hizo. */
+  verification?: RecoveryVerify
+}
+
+export function buildAiPrompt(data: MigrationRecovery, options: BuildAiPromptOptions = {}): string {
   const diagnosis = buildDiagnosis(data)
   return [
     section('Tarea', [
@@ -156,10 +214,18 @@ export function buildAiPrompt(data: MigrationRecovery): string {
     section('Qué pasó y dónde falló', buildFailureLines(data)),
     ...(diagnosis ? [section(diagnosis.title, diagnosis.lines)] : []),
     section('Sentencias de la versión', statementsBlock(data)),
+    ...(options.verification
+      ? [
+          section(
+            'Esquema real (comprobado por la persona)',
+            verificationBlock(options.verification),
+          ),
+        ]
+      : []),
     section('Intentos recientes (el más reciente primero)', attemptsBlock(data)),
     section('Otras bases del mismo blueprint', otherDatabasesBlock(data)),
-    section('Acciones de la interfaz y su estado actual', actionsBlock(data)),
-    section('Orden recomendado', orderBlock(data, diagnosis)),
+    section('Acciones de la interfaz y su estado actual', actionsBlock(data, options.verification)),
+    section('Orden recomendado', orderBlock(data, diagnosis, options.verification)),
     section(
       'Cómo debes comportarte',
       BEHAVIOR.map((line) => `- ${line}`),
@@ -168,10 +234,29 @@ export function buildAiPrompt(data: MigrationRecovery): string {
       'Con el MCP del gateway puedes verificar antes de recomendar (solo lectura):',
       ...MCP_TOOLS.map(([tool, what]) => `- ${tool}: ${what}`),
       'Nunca uses run_select sobre tablas de negocio.',
+      'Si una herramienta responde mcp.database_not_opted_in o mcp.not_found, la base está cerrada a agentes (o fuera de tu proyecto): no insistas ni busques otra vía. Pide a la persona que ejecute las consultas de solo lectura de abajo en la Consola SQL de la plataforma y que te pegue el resultado.',
     ]),
+    ...(diagnosis && diagnosis.readOnlyQueries.length > 0
+      ? [
+          section('Consultas de solo lectura para la persona', [
+            'Se ejecutan en la Consola SQL sobre esta base; no modifican nada:',
+            ...diagnosis.readOnlyQueries,
+          ]),
+        ]
+      : []),
+    ...(diagnosis
+      ? [
+          section(
+            'Reconciliación manual (la ejecuta la persona; tú solo guías)',
+            diagnosis.manualSteps.map((step, index) => `${index + 1}. ${step}`),
+          ),
+        ]
+      : []),
     section(
       'Hechos que debes respetar',
-      GUIDE_FACTS.map((line) => `- ${line}`),
+      [...GUIDE_FACTS, options.verification ? SCHEMA_READ_FACT : SCHEMA_NOT_READ_FACT].map(
+        (line) => `- ${line}`,
+      ),
     ),
   ].join('\n\n')
 }

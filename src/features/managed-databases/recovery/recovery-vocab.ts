@@ -1,5 +1,6 @@
 import type { BadgeTone } from '@/components/ui'
 import type {
+  RecoveryVerificationVerdict,
   RecoveryBlueprintDbState,
   RecoveryProgressState,
   RecoveryStatementKind,
@@ -44,4 +45,42 @@ export const BLUEPRINT_DB_STATE_SPEC: Record<
   behind: { label: 'Atrasada', tone: 'warning' },
   never_applied: { label: 'Sin aplicar', tone: 'neutral' },
   error: { label: 'Error', tone: 'error' },
+}
+
+/** Veredicto de la comprobación contra el esquema real: texto + tono (nunca solo color). */
+export const VERIFICATION_SPEC: Record<
+  RecoveryVerificationVerdict,
+  { label: string; tone: BadgeTone; mark: string }
+> = {
+  present_same: { label: 'Coincide', tone: 'success', mark: '✓' },
+  present_different: { label: 'Existe pero difiere', tone: 'warning', mark: '≠' },
+  missing: { label: 'No existe', tone: 'neutral', mark: '∅' },
+  not_verifiable: { label: 'No se pudo comprobar', tone: 'neutral', mark: '?' },
+}
+
+/** Por qué una sentencia es `not_verifiable` (códigos cerrados del backend). */
+export const NOT_VERIFIABLE_REASON_TEXT: Record<string, string> = {
+  unsupported_statement: 'El gateway no sabe comprobar este tipo de sentencia.',
+  unsupported_engine: 'La comprobación solo existe para MySQL y MariaDB.',
+  parse_error: 'No se pudo interpretar la sentencia.',
+  schema_qualified: 'La sentencia nombra la base explícitamente y no se comprueba.',
+}
+
+/** Nombres de lo comparado, en lenguaje claro. */
+export const COMPARED_FIELD_LABEL: Record<string, string> = {
+  type: 'tipo',
+  nullable: 'nulabilidad',
+  default: 'valor por omisión',
+  comment: 'comentario',
+  collation: 'collation',
+  columns: 'columnas',
+  unique: 'unicidad',
+  position: 'posición',
+  indexes: 'índices',
+  foreign_keys: 'claves foráneas',
+  table_options: 'opciones de la tabla',
+}
+
+export function labelCompared(fields: readonly string[]): string {
+  return fields.map((f) => COMPARED_FIELD_LABEL[f] ?? f).join(', ')
 }

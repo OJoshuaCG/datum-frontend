@@ -4,12 +4,13 @@ import { ForbiddenState, isAccessForbidden } from '@/features/auth'
 import { buttonClassName, Callout, ErrorState } from '@/components/ui'
 import { toApiError } from '@/lib/api/errors'
 import { RECOVERY_NO_BLUEPRINT_CODE, type MigrationRecovery } from '@/lib/contracts'
-import { useMigrationRecovery } from '../hooks/use-db-migrations'
+import { useMigrationRecovery, useVerifyMigrationRecovery } from '../hooks/use-db-migrations'
 import { AiTextSection } from './AiTextSection'
 import { AttemptsTable } from './AttemptsTable'
+import { CopyableText } from './CopyableText'
 import { BlueprintDatabasesBlock } from './BlueprintDatabasesBlock'
 import { FailureSummaryBlock } from './FailureSummaryBlock'
-import { buildRecoveryStages } from './recovery-actions-guide'
+import { buildRecoveryStages, statementToSkip } from './recovery-actions-guide'
 import { buildDiagnosis } from './recovery-diagnosis'
 import {
   blueprintPath,
@@ -21,6 +22,7 @@ import {
   RECOVERY_JOB_PARAM,
 } from './recovery-links'
 import { RecoveryStages, type RecoveryStageHandlers } from './RecoveryStages'
+import { SchemaVerificationBlock } from './SchemaVerificationBlock'
 import { StatementList } from './StatementList'
 import { formatVersionLabel } from '@/lib/utils'
 
@@ -54,6 +56,7 @@ export function RecoveryPanel({
   ...handlers
 }: RecoveryPanelProps) {
   const query = useMigrationRecovery(databaseId, true)
+  const verify = useVerifyMigrationRecovery(databaseId)
   const [searchParams] = useSearchParams()
   const fixVersion = parseFixParam(searchParams.get(RECOVERY_FIX_PARAM))
   const jobId = parseJobParam(searchParams.get(RECOVERY_JOB_PARAM))
@@ -72,7 +75,16 @@ export function RecoveryPanel({
     node.focus()
   }, [data, fixVersion])
 
-  const stages = useMemo(() => (data ? buildRecoveryStages(data) : []), [data])
+  const stages = useMemo(
+    () =>
+      data
+        ? buildRecoveryStages(data, {
+            manualReconcileFirst: buildDiagnosis(data)?.manualReconcileFirst === true,
+            verification: verify.data,
+          })
+        : [],
+    [data, verify.data],
+  )
 
   if (query.isError) {
     if (isAccessForbidden(query.error)) return <ForbiddenState />
@@ -148,6 +160,7 @@ export function RecoveryPanel({
           executeBlockedId={executeBlockedId}
           isApplying={isApplying}
           handlers={handlers}
+          verify={verify}
         />
       )}
       {query.isFetching && !query.isLoading && (
@@ -166,6 +179,7 @@ function PanelBody({
   executeBlockedId,
   isApplying,
   handlers,
+  verify,
 }: {
   data: MigrationRecovery
   stages: ReturnType<typeof buildRecoveryStages>
@@ -173,6 +187,7 @@ function PanelBody({
   executeBlockedId?: string
   isApplying: boolean
   handlers: Omit<RecoveryStageHandlers, 'editHref'>
+  verify: ReturnType<typeof useVerifyMigrationRecovery>
 }) {
   const editTarget = data.failure?.version ?? data.progress?.version ?? ''
   const diagnosis = buildDiagnosis(data)
@@ -186,15 +201,37 @@ function PanelBody({
               <li key={line}>{line}</li>
             ))}
           </ul>
+          {diagnosis.readOnlyQueries.length > 0 && (
+            <div className="mt-3 flex flex-col gap-1.5">
+              <p className="font-medium">
+                Consultas de solo lectura para ver qué hay en la base (Consola SQL sobre esta base)
+              </p>
+              <CopyableText
+                text={diagnosis.readOnlyQueries.join('\n')}
+                label="Consultas de solo lectura"
+              />
+            </div>
+          )}
         </Callout>
       )}
       <StatementList
         statements={data.statements}
         manifestAvailable={data.progress?.manifest_available ?? null}
       />
+      <SchemaVerificationBlock
+        version={editTarget || null}
+        result={verify.data}
+        isLoading={verify.isPending}
+        error={verify.error}
+        canExecute={canExecute}
+        executeBlockedId={executeBlockedId}
+        onVerify={(version) => verify.mutate(version)}
+      />
       <RecoveryStages
         stages={stages}
         reconcileVersion={data.progress?.version ?? null}
+        skipStatement={statementToSkip(data)}
+        repairVersion={editTarget || null}
         canExecute={canExecute}
         executeBlockedId={executeBlockedId}
         isApplying={isApplying}
@@ -204,7 +241,7 @@ function PanelBody({
       />
       <AttemptsTable attempts={data.attempts} />
       <BlueprintDatabasesBlock data={data} />
-      <AiTextSection data={data} />
+      <AiTextSection data={data} verification={verify.data} />
     </>
   )
 }

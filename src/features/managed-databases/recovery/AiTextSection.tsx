@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import type { MigrationRecovery } from '@/lib/contracts'
+import type { MigrationRecovery, RecoveryVerify } from '@/lib/contracts'
 import { CopyableText } from './CopyableText'
 import { buildAiPrompt } from './recovery-ai-text'
 
@@ -8,8 +8,15 @@ import { buildAiPrompt } from './recovery-ai-text'
  * `buildAiPrompt` desde el mismo JSON y la misma guía de acciones que la pantalla, así que el
  * asistente nombra los botones tal como están en la interfaz.
  */
-export function AiTextSection({ data }: { data: MigrationRecovery }) {
-  const text = useMemo(() => buildAiPrompt(data), [data])
+export function AiTextSection({
+  data,
+  verification,
+}: {
+  data: MigrationRecovery
+  /** Resultado de «Comprobar esquema real», si la persona ya lo pidió. */
+  verification?: RecoveryVerify
+}) {
+  const text = useMemo(() => buildAiPrompt(data, { verification }), [data, verification])
   return (
     <section className="flex flex-col gap-2" aria-labelledby="recovery-ai-title">
       <h3 id="recovery-ai-title" className="text-sm font-semibold text-foreground">

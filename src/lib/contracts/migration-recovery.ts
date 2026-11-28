@@ -27,8 +27,10 @@ export const RECOVERY_ACTION_KEYS = [
   'reconcile',
   'edit_version',
   'clear_state',
+  'skip_statement',
   'mark_failed_version',
   'apply',
+  'apply_force',
 ] as const
 export type RecoveryActionKey = (typeof RECOVERY_ACTION_KEYS)[number]
 
@@ -47,6 +49,8 @@ export const RECOVERY_BLOCKED_REASONS = [
   'reconcile_first',
   'no_previous_version',
   'schema_not_verified',
+  'unsupported_engine',
+  'last_statement',
   'quarantined',
 ] as const
 export type RecoveryBlockedReason = (typeof RECOVERY_BLOCKED_REASONS)[number]
@@ -224,3 +228,80 @@ export const applyAllLastFailureSchema = z.object({
   request_id: z.string().nullish(),
 })
 export type ApplyAllLastFailure = z.infer<typeof applyAllLastFailureSchema>
+
+// ── Verificación contra el esquema real: `POST .../migrations/recovery/verify` ──────────────────
+/**
+ * Veredictos de una sentencia contra el esquema REAL. `present_same` significa «lo comparado
+ * coincide» (ver `compared`/`not_compared`), no «idéntico». `not_verifiable` nunca se trata como
+ * presente. Un valor desconocido degrada a `not_verifiable` en vez de tirar la respuesta.
+ */
+export const RECOVERY_VERIFICATION_VERDICTS = [
+  'present_same',
+  'present_different',
+  'missing',
+  'not_verifiable',
+] as const
+export type RecoveryVerificationVerdict = (typeof RECOVERY_VERIFICATION_VERDICTS)[number]
+
+export const recoveryVerifyStatementSchema = z.object({
+  seq: z.number().int(),
+  sql_preview: z.string(),
+  verification: z.enum(RECOVERY_VERIFICATION_VERDICTS).catch('not_verifiable'),
+  reason: z.string().nullish(),
+  objects: z.array(z.string()).default([]),
+  differences: z
+    .array(
+      z.object({
+        object: z.string(),
+        field: z.string(),
+        expected: z.string(),
+        actual: z.string(),
+      }),
+    )
+    .default([]),
+  compared: z.array(z.string()).default([]),
+  not_compared: z.array(z.string()).default([]),
+  checkpoint_applied: z.boolean().nullish(),
+})
+export type RecoveryVerifyStatement = z.infer<typeof recoveryVerifyStatementSchema>
+
+export const recoveryVerifySchema = z.object({
+  managed_database_id: z.number().int(),
+  database_name: z.string(),
+  version: z.string(),
+  engine: engineTypeSchema,
+  verified_at: z.string(),
+  truncated: z.boolean().default(false),
+  all_present_same: z.boolean(),
+  summary: z.object({
+    total: z.number().int(),
+    present_same: z.number().int(),
+    present_different: z.number().int(),
+    missing: z.number().int(),
+    not_verifiable: z.number().int(),
+  }),
+  statements: z.array(recoveryVerifyStatementSchema),
+})
+export type RecoveryVerify = z.infer<typeof recoveryVerifySchema>
+
+// ── Cerrar una deriva: `skip-statement` y `mark-applied` ─────────────────────────────────────────
+/** `POST .../recovery/skip-statement`: avanza el checkpoint SIN ejecutar la sentencia (verificada). */
+export const recoverySkipResultSchema = z.object({
+  managed_database_id: z.number().int(),
+  version: z.string(),
+  statement: z.number().int(),
+  total_statements: z.number().int(),
+  last_statement_index: z.number().int(),
+  remaining_statements: z.number().int(),
+  next_action: z.string(),
+})
+export type RecoverySkipResult = z.infer<typeof recoverySkipResultSchema>
+
+/** `POST .../recovery/mark-applied`: la versión entera por aplicada, tras comprobar TODAS sus sentencias. */
+export const recoveryMarkAppliedResultSchema = z.object({
+  verification: recoveryVerifySchema.shape.summary,
+  // El estado recalculado de la BD; la pantalla lo relee, así que no se interpreta acá.
+  status: z.unknown(),
+})
+export type RecoveryMarkAppliedResult = z.infer<typeof recoveryMarkAppliedResultSchema>
+

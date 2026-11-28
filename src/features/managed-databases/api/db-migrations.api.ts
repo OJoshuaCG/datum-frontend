@@ -2,6 +2,9 @@ import { fetchData, fetchPage, mutateData, type QueryParams } from '@/lib/api/cl
 import {
   migrationApplyResultSchema,
   migrationRecoverySchema,
+  recoveryVerifySchema,
+  recoverySkipResultSchema,
+  recoveryMarkAppliedResultSchema,
   migrationHistoryItemSchema,
   migrationRollbackResultSchema,
   migrationStampResultSchema,
@@ -9,6 +12,9 @@ import {
   reconcilePartialResultSchema,
   type MigrationApplyResult,
   type MigrationRecovery,
+  type RecoveryVerify,
+  type RecoverySkipResult,
+  type RecoveryMarkAppliedResult,
   type MigrationHistoryItem,
   type MigrationRollbackResult,
   type MigrationStampResult,
@@ -19,6 +25,52 @@ import {
 } from '@/lib/contracts'
 
 const base = (dbId: number) => `/managed-databases/${dbId}/migrations`
+
+/**
+ * `POST .../migrations/recovery/verify` 🔌 (solo lectura) — comprueba contra el esquema REAL de la
+ * base lo que cada sentencia de la versión crea. Es lo único de la recuperación que abre conexión
+ * al motor, por eso es una acción explícita y no parte del `GET` de diagnóstico. Rate limit 10/min.
+ */
+export function verifyMigrationRecovery(dbId: number, version: string): Promise<RecoveryVerify> {
+  return mutateData('POST', `${base(dbId)}/recovery/verify`, recoveryVerifySchema, {
+    body: { version },
+  })
+}
+
+/**
+ * `POST .../migrations/recovery/skip-statement` 🔌 — da por hecha la sentencia `statement` de la
+ * versión que falló: avanza el checkpoint SIN ejecutarla. El servidor reverifica el esquema real
+ * dentro del lock y rechaza (409) si no coincide. La SPA manda las confirmaciones iguales a lo
+ * pedido DESPUÉS de que la persona confirma en el diálogo; son la defensa de quien use la API
+ * directo. Rate limit 10/min.
+ */
+export function skipRecoveryStatement(
+  dbId: number,
+  version: string,
+  statement: number,
+): Promise<RecoverySkipResult> {
+  return mutateData('POST', `${base(dbId)}/recovery/skip-statement`, recoverySkipResultSchema, {
+    body: { version, statement, confirm_version: version, confirm_statement: statement },
+  })
+}
+
+/**
+ * `POST .../migrations/recovery/mark-applied` 🔌 — da la versión ENTERA por aplicada (stamp con
+ * force) si el servidor comprueba presentes TODAS sus sentencias. Rate limit 10/min.
+ */
+export function markRecoveryApplied(
+  dbId: number,
+  version: string,
+): Promise<RecoveryMarkAppliedResult> {
+  return mutateData(
+    'POST',
+    `${base(dbId)}/recovery/mark-applied`,
+    recoveryMarkAppliedResultSchema,
+    {
+      body: { version, confirm_version: version },
+    },
+  )
+}
 
 /** `GET .../migrations/status` 🔌 — versión actual vs. pendientes (§9). */
 export function getMigrationStatus(

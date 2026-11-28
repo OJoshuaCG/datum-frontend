@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { RECOVERY_ACTION_KEYS } from '@/lib/contracts'
+import { RECOVERY_ACTION_KEYS, type RecoveryVerify } from '@/lib/contracts'
 import { ACTION_GUIDE, BLOCKED_REASON_TEXT } from './recovery-actions-guide'
-import { buildAiPrompt, GUIDE_FACTS, MCP_TOOLS } from './recovery-ai-text'
+import {
+  buildAiPrompt,
+  GUIDE_FACTS,
+  MCP_TOOLS,
+  SCHEMA_NOT_READ_FACT,
+  SCHEMA_READ_FACT,
+} from './recovery-ai-text'
 import { buildFailureText } from './recovery-summary'
 import { makeRecovery } from './recovery-fixtures'
 
@@ -83,7 +89,13 @@ describe('buildAiPrompt', () => {
 
 describe('buildAiPrompt · error «ya existe»', () => {
   const base = makeRecovery()
-  const data = makeRecovery({ failure: { ...base.failure!, error_code: 'engine.duplicate_object' } })
+  const data = makeRecovery({
+    failure: {
+      ...base.failure!,
+      error_code: 'engine.duplicate_object',
+      error: "(1060) Duplicate column name 'automation_pause_when_assigned'",
+    },
+  })
   const text = buildAiPrompt(data)
 
   it('incluye la lectura del error y el aviso de la etapa que la pantalla marca', () => {
@@ -93,5 +105,85 @@ describe('buildAiPrompt · error «ya existe»', () => {
 
   it('sin ese error no agrega la sección', () => {
     expect(buildAiPrompt(makeRecovery())).not.toContain('Lo que falló ya existe')
+  })
+
+  it('el primer paso es la reconciliación a mano y ninguna etapa sale como siguiente', () => {
+    expect(text).toContain('1. Reconciliar la base A MANO')
+    expect(text).not.toContain('(siguiente paso)')
+    expect(text).toContain('Reintentar apply (force) 🔌 — DISPONIBLE ahora')
+  })
+
+  it('da las consultas de solo lectura a la medida del objeto que chocó', () => {
+    expect(text).toContain('## Consultas de solo lectura para la persona')
+    expect(text).toContain("COLUMN_NAME = 'automation_pause_when_assigned'")
+    expect(text).toContain('## Reconciliación manual')
+  })
+
+  it('le dice a la IA qué hacer cuando la base está cerrada a agentes', () => {
+    expect(text).toMatch(/mcp\.database_not_opted_in/)
+    expect(text).toMatch(/Consola SQL/)
+  })
+
+  it('ya no recomienda volver repetible el SQL compartido', () => {
+    expect(text).not.toMatch(/que sea repetible/)
+    expect(text).toMatch(/NO es un defecto de la versión/)
+  })
+})
+
+describe('buildAiPrompt · con la comprobación del esquema real', () => {
+  const data = makeRecovery()
+  const verification: RecoveryVerify = {
+    managed_database_id: 7,
+    database_name: 'pedidos_prod',
+    version: '0150',
+    engine: 'mariadb',
+    verified_at: '2026-11-28T02:40:00',
+    truncated: false,
+    all_present_same: false,
+    summary: { total: 2, present_same: 1, present_different: 1, missing: 0, not_verifiable: 0 },
+    statements: [
+      {
+        seq: 2,
+        sql_preview: 'ALTER TABLE t ADD COLUMN a INT',
+        verification: 'present_same',
+        objects: ['t.a'],
+        differences: [],
+        compared: ['type', 'nullable'],
+        not_compared: ['position'],
+        checkpoint_applied: false,
+      },
+      {
+        seq: 3,
+        sql_preview: "ALTER TABLE t MODIFY COLUMN k enum('a','b')",
+        verification: 'present_different',
+        objects: ['t.k'],
+        differences: [
+          { object: 't.k', field: 'type', expected: "enum('a','b')", actual: "enum('a')" },
+        ],
+        compared: ['type'],
+        not_compared: [],
+        checkpoint_applied: null,
+      },
+    ],
+  }
+
+  it('sin comprobación dice que el gateway no leyó el esquema', () => {
+    const text = buildAiPrompt(data)
+    expect(text).not.toContain('## Esquema real')
+    expect(text).toContain(SCHEMA_NOT_READ_FACT)
+  })
+
+  it('con comprobación incluye el resultado por sentencia y cambia el hecho', () => {
+    const text = buildAiPrompt(data, { verification })
+    expect(text).toContain('## Esquema real (comprobado por la persona)')
+    expect(text).toContain('- Sentencia 2: Coincide · t.a')
+    expect(text).toContain("t.k · tipo: esperado enum('a','b'), hay enum('a')")
+    expect(text).toContain('No se comparó: posición.')
+    expect(text).toContain(SCHEMA_READ_FACT)
+    expect(text).not.toContain(SCHEMA_NOT_READ_FACT)
+  })
+
+  it('no lleva credenciales ni host', () => {
+    expect(buildAiPrompt(data, { verification })).not.toMatch(/password|10\.0\.0\.5/i)
   })
 })

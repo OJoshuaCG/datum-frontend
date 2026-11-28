@@ -113,6 +113,7 @@ export function makeRecovery(overrides: Partial<MigrationRecovery> = {}): Migrat
       { key: 'clear_state', available: false, blocked_reason: 'reconcile_first' },
       { key: 'mark_failed_version', available: false, blocked_reason: 'schema_not_verified' },
       { key: 'apply', available: false, blocked_reason: 'quarantined' },
+      { key: 'apply_force', available: true, blocked_reason: null },
     ],
     ...overrides,
   }

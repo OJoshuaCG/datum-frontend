@@ -1,4 +1,9 @@
 import type { MigrationRecovery, RecoveryActionKey } from '@/lib/contracts'
+import {
+  buildReadOnlyQueries,
+  MANUAL_RECONCILE_STEPS,
+  parseDuplicateObject,
+} from './recovery-manual-steps'
 
 /** Código del catálogo de errores del motor: «el objeto a crear ya existe». */
 export const ENGINE_DUPLICATE_OBJECT = 'engine.duplicate_object'
@@ -9,6 +14,15 @@ export interface RecoveryDiagnosis {
   lines: string[]
   /** Aviso extra por etapa: se pinta en su tarjeta y viaja al texto para la IA. */
   stageNotes: Partial<Record<RecoveryActionKey, string>>
+  /**
+   * `true` cuando hay que reconciliar la base ANTES de cualquier etapa de la pantalla: ninguna
+   * tarjeta puede salir como «siguiente paso», porque el siguiente paso real es manual.
+   */
+  manualReconcileFirst: boolean
+  /** Consultas de solo lectura a la medida del objeto que chocó (vacío si no se reconoce). */
+  readOnlyQueries: string[]
+  /** Receta manual, en infinitivo (la usan la pantalla y el texto para la IA). */
+  manualSteps: readonly string[]
 }
 
 /**
@@ -58,5 +72,13 @@ export function buildDiagnosis(data: MigrationRecovery): RecoveryDiagnosis | nul
     )
     stageNotes.edit_version = `${others} ${others === 1 ? 'base ya la aplicó' : 'bases ya la aplicaron'}: editar el SQL las marca divergentes para siempre y no corrige ninguna. El editor pide confirmación explícita.`
   }
-  return { title: 'Lo que falló ya existe en la base', lines, stageNotes }
+  const object = parseDuplicateObject(data.failure?.error)
+  return {
+    title: 'Lo que falló ya existe en la base',
+    lines,
+    stageNotes,
+    manualReconcileFirst: true,
+    readOnlyQueries: object ? buildReadOnlyQueries(object) : [],
+    manualSteps: MANUAL_RECONCILE_STEPS,
+  }
 }

@@ -12,6 +12,8 @@ interface StageConfirmDialogProps {
   typedNameRequired: boolean
   ackLabel: string
   isLoading?: boolean
+  /** Error del servidor de la acción confirmada (p. ej. el 409 con la razón); se muestra en el diálogo. */
+  error?: string | null
 }
 
 /**
@@ -31,6 +33,7 @@ export function StageConfirmDialog({
   typedNameRequired,
   ackLabel,
   isLoading,
+  error,
 }: StageConfirmDialogProps) {
   const [acknowledged, setAcknowledged] = useState(false)
   return (
@@ -46,6 +49,14 @@ export function StageConfirmDialog({
       confirmDisabled={!typedNameRequired && !acknowledged}
       isLoading={isLoading}
     >
+      {error && (
+        <p
+          className="rounded-lg border border-error/40 bg-error/5 p-2 text-xs text-error"
+          role="alert"
+        >
+          {error}
+        </p>
+      )}
       {!typedNameRequired && (
         <Checkbox
           label={ackLabel}

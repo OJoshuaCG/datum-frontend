@@ -9,6 +9,12 @@ export interface RecoveryStageHandlers {
   onReconcile: (version: string) => void
   onClearState: () => void
   onApply: () => void
+  /** «Reintentar apply (force)»: reintenta la sentencia que falló sobre la base en cuarentena. */
+  onApplyForce: () => void
+  /** «Dar por hecha la sentencia…»: abre la confirmación para la sentencia N. */
+  onSkipStatement: (statement: number, version: string) => void
+  /** «Marcar la versión que falló…»: abre la confirmación de dar la versión por aplicada. */
+  onMarkApplied: (version: string) => void
   /** Ruta al editor de la versión en el blueprint. */
   editHref: string
 }
@@ -17,6 +23,10 @@ export interface RecoveryStagesProps extends RecoveryStageHandlers {
   stages: RecoveryStage[]
   /** Versión con avance guardado a deshacer (`progress.version`); `null` si no hay. */
   reconcileVersion: string | null
+  /** Sentencia que «Dar por hecha…» saltaría (la siguiente al avance guardado); `null` si no hay. */
+  skipStatement: number | null
+  /** Versión que se repara (la que falló); `null` si no se conoce. */
+  repairVersion: string | null
   /** `false` deshabilita los botones que ejecutan (sin capacidad, archivada, sin aprovisionar…). */
   canExecute: boolean
   /** `id` del aviso visible que explica por qué `canExecute` es `false`. */
@@ -55,9 +65,14 @@ function StageCard({
   isApplying,
   stageNotes,
   reconcileVersion,
+  skipStatement,
+  repairVersion,
   onReconcile,
   onClearState,
   onApply,
+  onApplyForce,
+  onSkipStatement,
+  onMarkApplied,
   editHref,
 }: { stage: RecoveryStage } & Omit<RecoveryStagesProps, 'stages'>) {
   const reasonId = useId()
@@ -68,13 +83,23 @@ function StageCard({
   // El enlace de edición no ejecuta nada: navega al blueprint, que tiene sus propios guards.
   const isLink = guide.key === 'edit_version'
   const disabled =
-    blocked || (!isLink && !canExecute) || (guide.key === 'reconcile' && reconcileVersion === null)
+    blocked ||
+    (!isLink && !canExecute) ||
+    (guide.key === 'reconcile' && reconcileVersion === null) ||
+    (guide.key === 'skip_statement' && skipStatement === null) ||
+    ((guide.key === 'skip_statement' || guide.key === 'mark_failed_version') &&
+      repairVersion === null)
   const describedBy = blocked ? reasonId : !isLink && !canExecute ? executeBlockedId : undefined
 
   const run = () => {
     if (guide.key === 'reconcile' && reconcileVersion !== null) onReconcile(reconcileVersion)
     else if (guide.key === 'clear_state') onClearState()
     else if (guide.key === 'apply') onApply()
+    else if (guide.key === 'apply_force') onApplyForce()
+    else if (guide.key === 'skip_statement' && skipStatement !== null && repairVersion !== null)
+      onSkipStatement(skipStatement, repairVersion)
+    else if (guide.key === 'mark_failed_version' && repairVersion !== null)
+      onMarkApplied(repairVersion)
   }
 
   return (
@@ -104,7 +129,7 @@ function StageCard({
             size="sm"
             disabled={disabled}
             aria-describedby={describedBy}
-            isLoading={guide.key === 'apply' && isApplying}
+            isLoading={(guide.key === 'apply' || guide.key === 'apply_force') && isApplying}
             onClick={run}
           >
             {guide.buttonLabel}

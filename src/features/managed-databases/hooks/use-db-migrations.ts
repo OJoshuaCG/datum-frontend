@@ -11,6 +11,9 @@ import {
 import {
   applyMigrations,
   getMigrationRecovery,
+  verifyMigrationRecovery,
+  skipRecoveryStatement,
+  markRecoveryApplied,
   getMigrationStatus,
   listMigrationHistory,
   reconcilePartial,
@@ -332,5 +335,51 @@ export function usePurgeSelectResults(dbId: number, version: string) {
       toast.success('Resultados capturados eliminados')
     },
     onError: (error) => notifyMutationError(toast, error, 'No se pudieron purgar los resultados'),
+  })
+}
+
+/**
+ * Comprobación del esquema real contra las sentencias de una versión. Es una MUTACIÓN y no un
+ * query a propósito: abre conexión al motor, tiene rate limit y se dispara a mano; un query la
+ * repetiría al reenfocar o al volver a la pantalla. El resultado queda en `mutation.data` y se
+ * descarta (`reset`) cuando cambia la versión o el estado de la base.
+ */
+export function useVerifyMigrationRecovery(dbId: number) {
+  return useMutation({
+    mutationFn: (version: string) => verifyMigrationRecovery(dbId, version),
+  })
+}
+
+/**
+ * «Dar por hecha la sentencia N»: avanza el checkpoint sin ejecutarla. Invalida el prefijo
+ * `managed-databases` (como el resto de acciones de la recuperación) para que el panel recalcule
+ * el avance y las etapas. El error del servidor (409 con la razón) se muestra tal cual en la UI.
+ */
+export function useSkipRecoveryStatement(dbId: number) {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  return useMutation({
+    mutationFn: ({ version, statement }: { version: string; statement: number }) =>
+      skipRecoveryStatement(dbId, version, statement),
+    onSuccess: (result) => {
+      invalidateAfterRun(queryClient)
+      toast.success(
+        'Sentencia dada por hecha',
+        `El avance quedó en la sentencia ${result.last_statement_index} de ${result.total_statements}. Sigue «Reintentar apply (force)».`,
+      )
+    },
+  })
+}
+
+/** «Dar la versión que falló por aplicada»: stamp verificado por el servidor. */
+export function useMarkRecoveryApplied(dbId: number) {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  return useMutation({
+    mutationFn: (version: string) => markRecoveryApplied(dbId, version),
+    onSuccess: (_result, version) => {
+      invalidateAfterRun(queryClient)
+      toast.success('Versión dada por aplicada', `La BD quedó marcada en ${version}.`)
+    },
   })
 }
