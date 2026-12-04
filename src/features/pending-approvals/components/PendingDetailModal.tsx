@@ -10,6 +10,7 @@ import { useDestructiveMigrationDetail } from '../hooks/use-pending-approvals'
 import type { DecisionOutcome } from '../hooks/use-pending-approvals'
 import {
   ALREADY_RESOLVED_NOTICE,
+  DATA_ACCESS_REJECT_NOTICE,
   SQL_CHANGED_NOTICE,
   blockedReasonMessage,
   pendingTypeLabel,
@@ -57,7 +58,9 @@ export function PendingDetailModal({ item, onClose }: PendingDetailModalProps) {
   const blockedReason = isDestructive ? destructiveDetail?.blocked_reason : item.blocked_reason
   const detailPending = isDestructive && destructiveDetail === undefined
   const canApprove = canDecide && Boolean(actions?.approve)
-  const canReject = canDecide && Boolean(actions?.reject)
+  const isDataAccess = item.type === PENDING_APPROVAL_TYPES.dataAccess
+  // Acceso a datos: sin «Rechazar» aquí (ver DATA_ACCESS_REJECT_NOTICE), aunque el backend lo ofrezca.
+  const canReject = canDecide && Boolean(actions?.reject) && !isDataAccess
 
   const handleOutcome = (outcome: DecisionOutcome) => {
     if (outcome === 'done') onClose()
@@ -145,6 +148,12 @@ export function PendingDetailModal({ item, onClose }: PendingDetailModalProps) {
               error={detailQuery.error}
               onRetry={() => void detailQuery.refetch()}
             />
+          )}
+
+          {canDecide && isDataAccess && (
+            <Callout tone="info" title="El rechazo no se hace desde acá">
+              <p>{DATA_ACCESS_REJECT_NOTICE}</p>
+            </Callout>
           )}
 
           {!canDecide && !detailPending && (

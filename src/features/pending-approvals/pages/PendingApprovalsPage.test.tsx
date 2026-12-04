@@ -50,6 +50,33 @@ const ACCESS_ITEM_BLOCKED = {
   detail: {},
 }
 
+const DATA_ACCESS_ITEM = {
+  key: 'data_access:21',
+  type: 'data_access',
+  title: 'Lectura de datos en crm_prod',
+  summary: 'Pide leer datos de crm_prod.',
+  requested_by: { id: 5, username: 'beto' },
+  created_at: '2026-12-01T08:00:00',
+  expires_at: null,
+  can_decide: true,
+  blocked_reason: null,
+  reinforced_confirmation: false,
+  detail_path: null,
+  actions: {
+    approve: {
+      method: 'POST',
+      path: '/api/v1/managed-databases/21/data-access/approve',
+      requires_step_up: true,
+    },
+    reject: {
+      method: 'DELETE',
+      path: '/api/v1/managed-databases/21/data-access',
+      requires_step_up: true,
+    },
+  },
+  detail: { managed_database_id: 21, database_name: 'crm_prod', environment_slug: 'prod' },
+}
+
 function destructiveDetail(overrides: Record<string, unknown> = {}) {
   return {
     migration_id: 7,
@@ -356,5 +383,35 @@ describe('PendingApprovalsPage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Aprobar' }))
     await waitFor(() => expect(sentBody).not.toBeNull())
     expect(sentBody).toMatchObject({ direction: 'down', expected_sql_hash: 'h-down' })
+  })
+
+  it('acceso a datos: no ofrece «Rechazar» (el DELETE podría revocar un acceso ya aprobado)', async () => {
+    mockList([DATA_ACCESS_ITEM])
+    renderOpen(DATA_ACCESS_ITEM.key)
+    const dialog = await screen.findByRole('dialog', { name: /Lectura de datos en crm_prod/ })
+    expect(within(dialog).getByRole('button', { name: 'Aprobar' })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Rechazar' })).not.toBeInTheDocument()
+    expect(within(dialog).getByText(/sección de acceso a datos de la base/)).toBeInTheDocument()
+  })
+
+  it('403 al aprobar: error visible, el diálogo sigue abierto y no hay mensaje de éxito', async () => {
+    const user = userEvent.setup()
+    mockList([DESTRUCTIVE_ITEM])
+    server.use(
+      http.get(`${API}/pending-approvals/destructive-migrations/7`, () =>
+        HttpResponse.json({ data: destructiveDetail() }),
+      ),
+      http.post(`${API}/database-models/4/migrations/0007/destructive-approvals`, () =>
+        HttpResponse.json({ detail: 'forbidden' }, { status: 403 }),
+      ),
+    )
+    renderOpen(DESTRUCTIVE_ITEM.key)
+    await user.click(await screen.findByRole('button', { name: 'Aprobar' }))
+    const dialog = await fillApproval(user)
+    await user.click(within(dialog).getByRole('button', { name: 'Aprobar' }))
+
+    expect(await screen.findByText('No se pudo aprobar')).toBeInTheDocument()
+    expect(screen.queryByText('Pendiente aprobado')).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: /Aprobar:/ })).toBeInTheDocument()
   })
 })
