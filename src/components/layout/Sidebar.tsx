@@ -2,7 +2,7 @@ import { NavLink } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useCapabilities } from '@/features/auth/hooks/use-capabilities'
 import { usePendingApprovalCount } from '@/features/pending-approvals/hooks/use-pending-approvals'
-import { toApiError } from '@/lib/api/errors'
+import { isPendingForbidden, PENDING_APPROVALS_PATH } from '@/features/pending-approvals/messages'
 import { CAPABILITIES, type Capability } from '@/lib/contracts'
 import { cn } from '@/lib/utils'
 import { BrandLogo } from './BrandLogo'
@@ -22,15 +22,12 @@ interface NavItem {
 
 const iconClass = 'h-5 w-5 shrink-0'
 
-/** Ruta de la bandeja: el menú le agrega el contador y la esconde si la persona no ve ningún tipo. */
-const PENDING_APPROVALS_NAV_PATH = '/pending-approvals'
-
 /** Por encima de esto el contador se muestra como «99+»: un número largo desborda la pastilla. */
 const PENDING_BADGE_MAX = 99
 
 const NAV_ITEMS: NavItem[] = [
   {
-    to: PENDING_APPROVALS_NAV_PATH,
+    to: PENDING_APPROVALS_PATH,
     label: 'Pendientes',
     icon: (
       <svg viewBox="0 0 24 24" className={iconClass} fill="none" stroke="currentColor" aria-hidden>
@@ -263,7 +260,7 @@ const NAV_ITEMS: NavItem[] = [
  * figure aquí cae en una sección final sin título, así que olvidarla nunca la esconde.
  */
 const NAV_SECTIONS: ReadonlyArray<{ title: string; paths: readonly string[] }> = [
-  { title: 'Aprobaciones', paths: [PENDING_APPROVALS_NAV_PATH] },
+  { title: 'Aprobaciones', paths: [PENDING_APPROVALS_PATH] },
   {
     title: 'Infraestructura',
     paths: ['/servers', '/server-users', '/managed-databases', '/permission-profiles'],
@@ -299,14 +296,13 @@ export function Sidebar({ onNavigate, collapsed = false, onToggleCollapse }: Sid
   const pendingCount = usePendingApprovalCount()
   // Sin ningún tipo visible (403 o `types_visible` vacío) la bandeja no le sirve a esta persona.
   // Mientras carga o si el contador falla por otra causa, la entrada se queda (sin número).
-  // Se mira solo el status: el contrato dice «403 si no ves ningún tipo», sin exigir un código.
   const hidePendingApprovals =
-    (pendingCount.error !== null && toApiError(pendingCount.error).status === 403) ||
+    isPendingForbidden(pendingCount.error) ||
     (pendingCount.data !== undefined && pendingCount.data.types_visible.length === 0)
   const pendingTotal = pendingCount.data?.total ?? 0
   const items = NAV_ITEMS.filter(
     (item) =>
-      (item.to !== PENDING_APPROVALS_NAV_PATH || !hidePendingApprovals) &&
+      (item.to !== PENDING_APPROVALS_PATH || !hidePendingApprovals) &&
       (!item.anyOf || item.anyOf.some(can)),
   )
   const groupedPaths = new Set(NAV_SECTIONS.flatMap((section) => section.paths))
@@ -405,7 +401,7 @@ export function Sidebar({ onNavigate, collapsed = false, onToggleCollapse }: Sid
             >
               {item.icon}
               {!collapsed && item.label}
-              {item.to === PENDING_APPROVALS_NAV_PATH && pendingTotal > 0 && (
+              {item.to === PENDING_APPROVALS_PATH && pendingTotal > 0 && (
                 <span
                   aria-hidden
                   className={cn(

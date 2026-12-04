@@ -1,6 +1,7 @@
 import { Callout, CodeBlock, ErrorState, Spinner } from '@/components/ui'
-import { ForbiddenState, isAccessForbidden } from '@/features/auth'
+import { ForbiddenState } from '@/features/auth'
 import type { DestructiveMigrationDetail } from '@/lib/contracts'
+import { isPendingForbidden } from '../messages'
 
 interface DestructiveMigrationSectionProps {
   detail: DestructiveMigrationDetail | undefined
@@ -29,7 +30,7 @@ export function DestructiveMigrationSection({
   }
   if (error) {
     // Sin el SQL a la vista no se puede aprobar: el error ocupa el lugar del detalle.
-    if (isAccessForbidden(error)) return <ForbiddenState title="No podés ver este SQL" />
+    if (isPendingForbidden(error)) return <ForbiddenState title="No podés ver este SQL" />
     return <ErrorState error={error} onRetry={onRetry} title="No se pudo cargar el SQL" />
   }
   if (!detail) return null
@@ -66,7 +67,7 @@ export function DestructiveMigrationSection({
       )}
 
       <div className="flex flex-col gap-3">
-        <CodeBlock title="SQL (up)" code={detail.sql} />
+        <CodeBlock title={`SQL (${detail.direction})`} code={detail.sql} />
         {detail.sql_mysql && <CodeBlock title="Override MySQL / MariaDB" code={detail.sql_mysql} />}
         {detail.sql_postgresql && (
           <CodeBlock title="Override PostgreSQL" code={detail.sql_postgresql} />

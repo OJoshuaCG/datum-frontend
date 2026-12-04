@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { ColumnDef } from '@tanstack/react-table'
 import {
@@ -12,12 +12,12 @@ import {
   RowActionButton,
   TabButton,
 } from '@/components/ui'
-import { ForbiddenState, isAccessForbidden } from '@/features/auth'
+import { ForbiddenState } from '@/features/auth'
 import { PENDING_APPROVAL_TYPE_LIST, type PendingApproval } from '@/lib/contracts'
 import { formatUtcDateTime } from '@/lib/utils/format'
 import { PendingDetailModal } from '../components/PendingDetailModal'
 import { usePendingApprovalCount, usePendingApprovals } from '../hooks/use-pending-approvals'
-import { PENDING_ITEM_PARAM, pendingTypeLabel } from '../messages'
+import { isPendingForbidden, PENDING_ITEM_PARAM, pendingTypeLabel } from '../messages'
 
 /** Filas por página: fijo, la bandeja es una lista corta de trabajo y no un listado a explorar. */
 const PENDING_PAGE_SIZE = 20
@@ -79,13 +79,19 @@ export function PendingApprovalsPage() {
       else next.set(PAGE_PARAM, String(nextPage))
       return next
     })
-  const openDetail = (key: string | null) =>
-    setSearchParams((previous) => {
-      const next = new URLSearchParams(previous)
-      if (key === null) next.delete(PENDING_ITEM_PARAM)
-      else next.set(PENDING_ITEM_PARAM, key)
-      return next
-    })
+  // `useCallback` con `setSearchParams` en las deps: el actualizador recibe los parámetros de la
+  // URL del momento en que se creó la función, así que una copia vieja (columnas memorizadas)
+  // perdería el filtro y la página al abrir un detalle.
+  const openDetail = useCallback(
+    (key: string | null) =>
+      setSearchParams((previous) => {
+        const next = new URLSearchParams(previous)
+        if (key === null) next.delete(PENDING_ITEM_PARAM)
+        else next.set(PENDING_ITEM_PARAM, key)
+        return next
+      }),
+    [setSearchParams],
+  )
   const closeDetail = (closingNotice?: string) => {
     setNotice(closingNotice ?? null)
     openDetail(null)
@@ -137,21 +143,25 @@ export function PendingApprovalsPage() {
         ),
       },
     ],
-    // `openDetail` solo escribe en la URL; recrear las columnas en cada render no aporta nada.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
+    [openDetail],
   )
 
-  const forbidden = isAccessForbidden(list.error) || isAccessForbidden(countQuery.error)
+  const forbidden = isPendingForbidden(list.error) || isPendingForbidden(countQuery.error)
 
   const emptyState = (
     <EmptyState
       title={
-        activeType === ALL_TYPES
-          ? 'No hay nada pendiente de aprobar'
-          : `No hay pendientes de «${pendingTypeLabel(activeType)}»`
+        page > 1
+          ? 'Esta página ya no tiene pendientes'
+          : activeType === ALL_TYPES
+            ? 'No hay nada pendiente de aprobar'
+            : `No hay pendientes de «${pendingTypeLabel(activeType)}»`
       }
-      description="Acá aparecen las migraciones destructivas, elevaciones de acceso, capacidades puntuales y accesos a datos que esperan a una segunda persona. Cuando haya una, la vas a ver en esta lista y en el contador del menú."
+      description={
+        page > 1
+          ? 'Se resolvieron los que estaban acá. Volvé a una página anterior con el paginador.'
+          : 'Acá aparecen las migraciones destructivas, elevaciones de acceso, capacidades puntuales y accesos a datos que esperan a una segunda persona. Cuando haya una, la vas a ver en esta lista y en el contador del menú.'
+      }
     />
   )
 
@@ -207,7 +217,7 @@ export function PendingApprovalsPage() {
                   enableColumnVisibility={false}
                   getRowId={(row) => row.key}
                 />
-                {list.data && list.data.pagination.pages > 1 && (
+                {list.data && (list.data.pagination.pages > 1 || page > 1) && (
                   <Pagination
                     page={list.data.pagination.page}
                     pages={list.data.pagination.pages}

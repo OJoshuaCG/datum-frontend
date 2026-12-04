@@ -4,6 +4,8 @@ import {
   APPROVAL_REASON_MAX_LENGTH,
   APPROVAL_REASON_MIN_LENGTH,
   dataAccessDetailSchema,
+  destructiveDirectionSchema,
+  type DestructiveDirection,
   PENDING_APPROVAL_TYPES,
   type DestructiveMigrationDetail,
   type PendingApproval,
@@ -34,11 +36,13 @@ function buildDecision(
   reason: string,
   destructiveDetail: DestructiveMigrationDetail | undefined,
 ): PendingDecision | null {
-  const id = Number(item.key.split(':')[1])
+  // Solo dígitos y mayor que 0: `Number('')` es 0 y armaría un pedido a `/…/0/approve`.
+  const rawId = item.key.split(':')[1] ?? ''
+  const id = /^\d+$/.test(rawId) ? Number(rawId) : 0
   switch (item.type) {
     case PENDING_APPROVAL_TYPES.accessElevation:
     case PENDING_APPROVAL_TYPES.capabilityGrant:
-      if (!Number.isInteger(id)) return null
+      if (id <= 0) return null
       return { kind, type: item.type, id, reason }
     case PENDING_APPROVAL_TYPES.dataAccess: {
       const parsed = dataAccessDetailSchema.safeParse(item.detail)
@@ -48,12 +52,14 @@ function buildDecision(
     case PENDING_APPROVAL_TYPES.destructiveMigration:
       // Solo se aprueba (el backend no tiene rechazo) y siempre atado a la huella que se vio.
       if (kind !== 'approve' || !destructiveDetail) return null
+      if (!destructiveDirectionSchema.safeParse(destructiveDetail.direction).success) return null
       return {
         kind,
         type: item.type,
         migrationId: destructiveDetail.migration_id,
         modelId: destructiveDetail.model_id,
         version: destructiveDetail.version,
+        direction: destructiveDetail.direction as DestructiveDirection,
         expectedSqlHash: destructiveDetail.sql_hash,
         reason,
       }
@@ -80,7 +86,8 @@ export function PendingDecisionDialog({
   const decide = useDecidePending({ onOutcome })
 
   const isDestructive = item.type === PENDING_APPROVAL_TYPES.destructiveMigration
-  const confirmWord = isDestructive ? (destructiveDetail?.model_name ?? null) : null
+  // Un nombre vacío no se puede «repetir»: sin nombre no hay confirmación reforzada posible.
+  const confirmWord = isDestructive ? destructiveDetail?.model_name?.trim() || null : null
   const trimmedReason = reason.trim()
   const reasonIsRequired = isDestructive
   const reasonIsValid = reasonIsRequired

@@ -1,3 +1,4 @@
+import { toApiError } from '@/lib/api/errors'
 import { SELF_APPROVAL_FORBIDDEN_CODE, PENDING_APPROVAL_TYPES } from '@/lib/contracts'
 import { destructiveApprovalMessage } from '@/features/destructive-approvals/messages'
 
@@ -73,3 +74,12 @@ export const SQL_CHANGED_NOTICE =
 /** Aviso cuando otra persona se adelantó (409 por doble aprobación, o 404 porque ya no existe). */
 export const ALREADY_RESOLVED_NOTICE =
   'Este pendiente ya fue resuelto o dejó de existir. Actualizamos la lista.'
+
+/**
+ * ¿La bandeja respondió 403? Se mira solo el status: el contrato dice «403 si no ves ningún tipo»
+ * sin fijar un código, y con otro código `isAccessForbidden` lo trataría como un fallo reintentable
+ * (un «Reintentar» que siempre vuelve a dar 403).
+ */
+export function isPendingForbidden(error: unknown): boolean {
+  return error !== null && error !== undefined && toApiError(error).status === 403
+}

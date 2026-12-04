@@ -138,6 +138,8 @@ export function useDecidePending({ onOutcome }: DecideCallbacks) {
         onOutcome('already_resolved')
         return
       }
+      // Otro error (p. ej. un 409 de estado): la lista y el contador pueden estar viejos.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.pendingApprovals.all })
       notifyMutationError(
         toast,
         error,

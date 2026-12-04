@@ -318,4 +318,43 @@ describe('PendingApprovalsPage', () => {
     expect(await screen.findByText('Lista actualizada')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Pendientes' })).toBeInTheDocument()
   })
+
+  it('un 403 sin código también es «sin acceso»: no ofrece «Reintentar»', async () => {
+    mockList([])
+    server.use(
+      http.get(`${API}/pending-approvals/count`, () =>
+        HttpResponse.json({ detail: 'forbidden' }, { status: 403 }),
+      ),
+      http.get(`${API}/pending-approvals`, () =>
+        HttpResponse.json({ detail: 'forbidden' }, { status: 403 }),
+      ),
+    )
+    renderWithProviders(<PendingApprovalsPage />, { route: '/pending-approvals' })
+    expect(await screen.findByText('No tenés pendientes para ver')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Reintentar/ })).not.toBeInTheDocument()
+  })
+
+  it('aprobar una versión «down» envía direction down con la huella de ese SQL', async () => {
+    const user = userEvent.setup()
+    mockList([DESTRUCTIVE_ITEM])
+    let sentBody: Record<string, unknown> | null = null
+    server.use(
+      http.get(`${API}/pending-approvals/destructive-migrations/7`, () =>
+        HttpResponse.json({ data: destructiveDetail({ direction: 'down', sql_hash: 'h-down' }) }),
+      ),
+      http.post(
+        `${API}/database-models/4/migrations/0007/destructive-approvals`,
+        async ({ request }) => {
+          sentBody = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({ data: APPROVAL_RESPONSE })
+        },
+      ),
+    )
+    renderOpen(DESTRUCTIVE_ITEM.key)
+    await user.click(await screen.findByRole('button', { name: 'Aprobar' }))
+    const dialog = await fillApproval(user)
+    await user.click(within(dialog).getByRole('button', { name: 'Aprobar' }))
+    await waitFor(() => expect(sentBody).not.toBeNull())
+    expect(sentBody).toMatchObject({ direction: 'down', expected_sql_hash: 'h-down' })
+  })
 })

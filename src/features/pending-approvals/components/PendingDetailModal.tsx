@@ -1,6 +1,10 @@
 import { useId, useState } from 'react'
 import { Badge, Button, Callout, Modal } from '@/components/ui'
-import { PENDING_APPROVAL_TYPES, type PendingApproval } from '@/lib/contracts'
+import {
+  PENDING_APPROVAL_TYPES,
+  type DestructiveMigrationDetail,
+  type PendingApproval,
+} from '@/lib/contracts'
 import { formatUtcDateTime } from '@/lib/utils/format'
 import { useDestructiveMigrationDetail } from '../hooks/use-pending-approvals'
 import type { DecisionOutcome } from '../hooks/use-pending-approvals'
@@ -34,7 +38,12 @@ function migrationIdOf(item: PendingApproval): number | null {
  * hoy no se rechazan), y con `can_decide=false` no hay ningún botón, solo el motivo.
  */
 export function PendingDetailModal({ item, onClose }: PendingDetailModalProps) {
-  const [decision, setDecision] = useState<DecisionKind | null>(null)
+  // Se guarda el detalle que la persona tenía en pantalla al pulsar el botón: aunque la consulta se
+  // refresque con el diálogo abierto, la huella que viaja es la del SQL que se leyó al decidir.
+  const [pendingDecision, setPendingDecision] = useState<{
+    kind: DecisionKind
+    detailSeen: DestructiveMigrationDetail | undefined
+  } | null>(null)
   const [sqlChanged, setSqlChanged] = useState(false)
   const blockedId = useId()
 
@@ -56,7 +65,7 @@ export function PendingDetailModal({ item, onClose }: PendingDetailModalProps) {
     else if (outcome === 'sql_changed') {
       // El detalle se recarga solo (la mutación lo invalidó); hay que leerlo de nuevo antes de aprobar.
       setSqlChanged(true)
-      setDecision(null)
+      setPendingDecision(null)
     }
     // `failed`: el diálogo queda abierto con el error ya avisado en el toast.
   }
@@ -75,14 +84,21 @@ export function PendingDetailModal({ item, onClose }: PendingDetailModalProps) {
               Cerrar
             </Button>
             {canReject && (
-              <Button variant="danger-soft" onClick={() => setDecision('reject')}>
+              <Button
+                variant="danger-soft"
+                onClick={() =>
+                  setPendingDecision({ kind: 'reject', detailSeen: destructiveDetail })
+                }
+              >
                 Rechazar
               </Button>
             )}
             {canApprove && (
               <Button
                 variant={isDestructive ? 'danger-soft' : 'primary'}
-                onClick={() => setDecision('approve')}
+                onClick={() =>
+                  setPendingDecision({ kind: 'approve', detailSeen: destructiveDetail })
+                }
               >
                 Aprobar
               </Button>
@@ -139,12 +155,12 @@ export function PendingDetailModal({ item, onClose }: PendingDetailModalProps) {
         </div>
       </Modal>
 
-      {decision !== null && (
+      {pendingDecision !== null && (
         <PendingDecisionDialog
           item={item}
-          kind={decision}
-          destructiveDetail={destructiveDetail}
-          onClose={() => setDecision(null)}
+          kind={pendingDecision.kind}
+          destructiveDetail={pendingDecision.detailSeen}
+          onClose={() => setPendingDecision(null)}
           onOutcome={handleOutcome}
         />
       )}

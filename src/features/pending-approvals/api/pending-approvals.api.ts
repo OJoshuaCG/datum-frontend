@@ -7,6 +7,7 @@ import {
   type Page,
   type PendingApproval,
   type PendingApprovalCount,
+  type DestructiveDirection,
 } from '@/lib/contracts'
 
 import {
@@ -69,6 +70,8 @@ export type PendingDecision =
       migrationId: number
       modelId: number
       version: string
+      /** Dirección de la versión que se leyó: el hash corresponde al SQL de ESA dirección. */
+      direction: DestructiveDirection
       /** La huella que la persona vio en el detalle: ata la aprobación a ese SQL exacto. */
       expectedSqlHash: string
       reason: string
@@ -102,7 +105,7 @@ export async function decidePending(decision: PendingDecision): Promise<void> {
       return
     case 'destructive_migration':
       await approveDestructiveForBlueprint(decision.modelId, decision.version, {
-        direction: 'up',
+        direction: decision.direction,
         expectedSqlHash: decision.expectedSqlHash,
         reason: decision.reason,
       })
