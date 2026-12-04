@@ -5,7 +5,11 @@ import { http, HttpResponse } from 'msw'
 import { server } from '@/test/server'
 import { renderWithProviders } from '@/test/utils'
 import { meFixture } from '@/test/fixtures/authz-catalog'
-import { PENDING_DUPLICATE_CODE, PENDING_SQL_CHANGED_CODE } from '@/lib/contracts'
+import {
+  DATA_ACCESS_ALREADY_RESOLVED_CODE,
+  PENDING_DUPLICATE_CODE,
+  PENDING_SQL_CHANGED_CODE,
+} from '@/lib/contracts'
 import { PendingApprovalsPage } from './PendingApprovalsPage'
 
 const API = 'http://localhost/api/v1'
@@ -69,12 +73,21 @@ const DATA_ACCESS_ITEM = {
       requires_step_up: true,
     },
     reject: {
-      method: 'DELETE',
-      path: '/api/v1/managed-databases/21/data-access',
+      method: 'POST',
+      path: '/api/v1/managed-databases/21/data-access/reject',
       requires_step_up: true,
     },
   },
   detail: { managed_database_id: 21, database_name: 'crm_prod', environment_slug: 'prod' },
+}
+
+/** Respuesta de `POST .../data-access/reject`: la credencial de datos, con el acceso ya cerrado. */
+const REJECTED_DATA_CREDENTIAL = {
+  managed_database_id: 21,
+  has_data_credential: true,
+  data_access_allowed: false,
+  data_access_state: 'closed',
+  data_access_second_approver_required: true,
 }
 
 function destructiveDetail(overrides: Record<string, unknown> = {}) {
@@ -385,13 +398,91 @@ describe('PendingApprovalsPage', () => {
     expect(sentBody).toMatchObject({ direction: 'down', expected_sql_hash: 'h-down' })
   })
 
-  it('acceso a datos: no ofrece «Rechazar» (el DELETE podría revocar un acceso ya aprobado)', async () => {
+  it('acceso a datos: ofrece «Rechazar» cuando el backend manda actions.reject', async () => {
     mockList([DATA_ACCESS_ITEM])
     renderOpen(DATA_ACCESS_ITEM.key)
     const dialog = await screen.findByRole('dialog', { name: /Lectura de datos en crm_prod/ })
     expect(within(dialog).getByRole('button', { name: 'Aprobar' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Rechazar' })).toBeInTheDocument()
+    // Ya no se manda a otra pantalla.
+    expect(
+      within(dialog).queryByText(/sección de acceso a datos de la base/),
+    ).not.toBeInTheDocument()
+  })
+
+  it('acceso a datos sin actions.reject: no hay «Rechazar»', async () => {
+    const withoutReject = {
+      ...DATA_ACCESS_ITEM,
+      actions: { approve: DATA_ACCESS_ITEM.actions.approve, reject: null },
+    }
+    mockList([withoutReject])
+    renderOpen(withoutReject.key)
+    const dialog = await screen.findByRole('dialog', { name: /Lectura de datos en crm_prod/ })
     expect(within(dialog).queryByRole('button', { name: 'Rechazar' })).not.toBeInTheDocument()
-    expect(within(dialog).getByText(/sección de acceso a datos de la base/)).toBeInTheDocument()
+  })
+
+  it('acceso a datos: rechazar pide confirmación, llama al POST nuevo y avisa el éxito', async () => {
+    const user = userEvent.setup()
+    mockList([DATA_ACCESS_ITEM])
+    let rejectCalls = 0
+    server.use(
+      http.post(`${API}/managed-databases/21/data-access/reject`, () => {
+        rejectCalls += 1
+        return HttpResponse.json({ data: REJECTED_DATA_CREDENTIAL })
+      }),
+    )
+    renderOpen(DATA_ACCESS_ITEM.key)
+    await user.click(await screen.findByRole('button', { name: 'Rechazar' }))
+    const dialog = await screen.findByRole('dialog', { name: /Rechazar:/ })
+    // Aún no se envió nada: falta la confirmación final.
+    expect(rejectCalls).toBe(0)
+    await user.click(within(dialog).getByRole('button', { name: 'Rechazar' }))
+    expect(await screen.findByText('Pendiente rechazado')).toBeInTheDocument()
+    expect(rejectCalls).toBe(1)
+  })
+
+  it('acceso a datos: 409 already_resolved avisa «ya fue resuelta» y no muestra éxito', async () => {
+    const user = userEvent.setup()
+    mockList([DATA_ACCESS_ITEM])
+    server.use(
+      http.post(`${API}/managed-databases/21/data-access/reject`, () =>
+        HttpResponse.json(
+          {
+            detail: {
+              msg: 'El pedido ya no estaba pendiente.',
+              type: 'AppHttpException',
+              public_context: { code: DATA_ACCESS_ALREADY_RESOLVED_CODE },
+            },
+          },
+          { status: 409 },
+        ),
+      ),
+    )
+    renderOpen(DATA_ACCESS_ITEM.key)
+    await user.click(await screen.findByRole('button', { name: 'Rechazar' }))
+    const dialog = await screen.findByRole('dialog', { name: /Rechazar:/ })
+    await user.click(within(dialog).getByRole('button', { name: 'Rechazar' }))
+    expect(await screen.findByText(/ya fue resuelta por otra persona/)).toBeInTheDocument()
+    expect(screen.queryByText('Pendiente rechazado')).not.toBeInTheDocument()
+  })
+
+  it('acceso a datos: el doble clic en «Rechazar» envía una sola petición', async () => {
+    const user = userEvent.setup()
+    mockList([DATA_ACCESS_ITEM])
+    let rejectCalls = 0
+    server.use(
+      http.post(`${API}/managed-databases/21/data-access/reject`, async () => {
+        rejectCalls += 1
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        return HttpResponse.json({ data: REJECTED_DATA_CREDENTIAL })
+      }),
+    )
+    renderOpen(DATA_ACCESS_ITEM.key)
+    await user.click(await screen.findByRole('button', { name: 'Rechazar' }))
+    const dialog = await screen.findByRole('dialog', { name: /Rechazar:/ })
+    await user.dblClick(within(dialog).getByRole('button', { name: 'Rechazar' }))
+    await screen.findByText('Pendiente rechazado')
+    expect(rejectCalls).toBe(1)
   })
 
   it('403 al aprobar: error visible, el diálogo sigue abierto y no hay mensaje de éxito', async () => {

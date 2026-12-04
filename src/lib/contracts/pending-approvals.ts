@@ -31,6 +31,8 @@ export const PENDING_APPROVAL_TYPE_LIST: readonly PendingApprovalType[] = [
 export const PENDING_SQL_CHANGED_CODE = 'destructive_approval.sql_changed'
 /** Código del 409 de una segunda aprobación del mismo SQL. */
 export const PENDING_DUPLICATE_CODE = 'destructive_approval.duplicate'
+/** Código del 409 al rechazar un acceso a datos que ya no estaba pendiente (nada se revocó). */
+export const DATA_ACCESS_ALREADY_RESOLVED_CODE = 'data_access.already_resolved'
 
 export const personRefSchema = z.object({
   id: z.number().int().nullish(),

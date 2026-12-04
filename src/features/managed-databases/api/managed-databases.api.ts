@@ -129,6 +129,15 @@ export function approveDataAccess(id: number): Promise<DataCredentialOut> {
   return mutateData('POST', `${BASE}/${id}/data-access/approve`, dataCredentialOutSchema)
 }
 
+/**
+ * `POST .../data-access/reject` — rechaza el pedido SOLO si sigue pendiente (409
+ * `data_access.already_resolved` si ya no lo estaba, sin revocar nada). A diferencia del `DELETE`,
+ * no cierra un acceso que otra persona ya aprobó.
+ */
+export function rejectDataAccess(id: number): Promise<DataCredentialOut> {
+  return mutateData('POST', `${BASE}/${id}/data-access/reject`, dataCredentialOutSchema)
+}
+
 /** `DELETE .../data-access` — cierra el acceso o cancela el pedido. Inmediato e idempotente. */
 export function revokeDataAccess(id: number): Promise<DataCredentialOut> {
   return mutateData('DELETE', `${BASE}/${id}/data-access`, dataCredentialOutSchema)

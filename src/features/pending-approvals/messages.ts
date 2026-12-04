@@ -68,16 +68,12 @@ export function blockedReasonMessage(reason: string | null | undefined): string 
 }
 
 /** Aviso cuando el SQL cambió mientras se revisaba: se recargó y hay que leerlo de nuevo. */
-/**
- * Un pedido de acceso a datos no se rechaza desde la bandeja: su único «rechazo» es el `DELETE` del
- * acceso, que también revoca un acceso ya aprobado por otra persona entre la carga y el clic. Hasta
- * que el backend confirme el estado del pedido, se rechaza desde la pantalla de la base.
- */
-export const DATA_ACCESS_REJECT_NOTICE =
-  'Para rechazar este pedido, usá la sección de acceso a datos de la base en «Bases de datos».'
-
 export const SQL_CHANGED_NOTICE =
   'El SQL cambió mientras lo revisabas. Ya cargamos la versión nueva: leela y aprobala de nuevo si corresponde. No se aprobó nada.'
+
+/** Aviso de un acceso a datos que otra persona ya aprobó, canceló o rechazó. */
+export const DATA_ACCESS_ALREADY_RESOLVED_NOTICE =
+  'Esta solicitud de acceso a datos ya fue resuelta por otra persona. Actualizamos la lista y no se cambió nada.'
 
 /** Aviso cuando otra persona se adelantó (409 por doble aprobación, o 404 porque ya no existe). */
 export const ALREADY_RESOLVED_NOTICE =

@@ -20,7 +20,7 @@ import {
 } from '@/features/gateway-users/api/capability-grants.api'
 import {
   approveDataAccess,
-  revokeDataAccess,
+  rejectDataAccess,
 } from '@/features/managed-databases/api/managed-databases.api'
 import { approveDestructiveForBlueprint } from '@/features/destructive-approvals/api/destructive-approvals.api'
 
@@ -99,7 +99,7 @@ export async function decidePending(decision: PendingDecision): Promise<void> {
       )
       return
     case 'data_access':
-      await (decision.kind === 'approve' ? approveDataAccess : revokeDataAccess)(
+      await (decision.kind === 'approve' ? approveDataAccess : rejectDataAccess)(
         decision.managedDatabaseId,
       )
       return

@@ -3,7 +3,11 @@ import { queryKeys } from '@/lib/api/query-keys'
 import { toApiError } from '@/lib/api/errors'
 import { useToast } from '@/lib/toast/use-toast'
 import { notifyMutationError, useSession } from '@/features/auth'
-import { PENDING_DUPLICATE_CODE, PENDING_SQL_CHANGED_CODE } from '@/lib/contracts'
+import {
+  DATA_ACCESS_ALREADY_RESOLVED_CODE,
+  PENDING_DUPLICATE_CODE,
+  PENDING_SQL_CHANGED_CODE,
+} from '@/lib/contracts'
 import {
   decidePending,
   getDestructiveMigrationDetail,
@@ -76,7 +80,7 @@ interface DecideCallbacks {
  * el backend además es idempotente: la segunda aprobación responde 409 y acá no rompe nada.
  *
  * - `sql_changed`: el SQL cambió; se invalida el detalle para que se vuelva a leer.
- * - 409 `duplicate` / 404: otra persona ya decidió; se refresca la lista y el contador.
+ * - 409 `duplicate` / `data_access.already_resolved` / 404: otra persona ya decidió; se refresca la lista y el contador.
  * - Cualquier otro error va al toast compartido (`notifyMutationError`).
  */
 export function useDecidePending({ onOutcome }: DecideCallbacks) {
@@ -133,8 +137,18 @@ export function useDecidePending({ onOutcome }: DecideCallbacks) {
         onOutcome('sql_changed')
         return
       }
-      if (apiError.code === PENDING_DUPLICATE_CODE || apiError.status === 404) {
+      if (
+        apiError.code === PENDING_DUPLICATE_CODE ||
+        apiError.code === DATA_ACCESS_ALREADY_RESOLVED_CODE ||
+        apiError.status === 404
+      ) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.pendingApprovals.all })
+        if (decision.type === 'data_access') {
+          // El estado real de la base ya cambió (alguien aprobó o canceló): que su sección lo relea.
+          void queryClient.invalidateQueries({
+            queryKey: queryKeys.managedDatabases.dataCredential(decision.managedDatabaseId),
+          })
+        }
         onOutcome('already_resolved')
         return
       }
