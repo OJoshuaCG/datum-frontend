@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
 import { queryKeys } from '@/lib/api/query-keys'
 import { toApiError } from '@/lib/api/errors'
 import type {
@@ -22,12 +23,26 @@ import {
 import { useServerUserOptions } from '@/features/server-users/hooks/use-server-user-options'
 import {
   CLONE_TERMINAL_STATUSES,
+  useAllCloneItems,
   useCloneItems,
   useCloneObjects,
   useCloneResolveSelection,
   useClonePreview,
   useDatabaseClone,
 } from '../hooks/use-database-clones'
+import {
+  DEFAULT_ITEMS_PAGE_SIZE,
+  ITEMS_PAGE_PARAM,
+  ITEMS_PHASE_PARAM,
+  ITEMS_SIZE_PARAM,
+  ITEMS_STATUS_PARAM,
+  parsePage,
+  parsePageSize,
+  parsePhaseFilter,
+  parseStatusFilter,
+  type ItemsPhaseFilter,
+  type ItemsStatusFilter,
+} from '../logic/items-filter'
 import {
   useCancelDatabaseClone,
   useCreateDatabaseClone,
@@ -189,7 +204,15 @@ export interface DatabaseCloneWizard {
   itemsPage: number
   itemsSize: number
   setItemsPage: (page: number) => void
+  setItemsSize: (size: number) => void
+  itemsStatusFilter: ItemsStatusFilter
+  itemsPhaseFilter: ItemsPhaseFilter
+  setItemsStatusFilter: (status: ItemsStatusFilter) => void
+  setItemsPhaseFilter: (phase: ItemsPhaseFilter) => void
+  /** Hay filtro activo: la tabla sale de la serie completa y se pagina en el cliente. */
+  itemsFiltered: boolean
   items: ReturnType<typeof useCloneItems>
+  allItems: ReturnType<typeof useAllCloneItems>
   cancel: ReturnType<typeof useCancelDatabaseClone>
   cancelClone: () => void
 
@@ -215,9 +238,61 @@ export function useDatabaseCloneWizard(wizardOptions: WizardOptions = {}): Datab
   const [finalSelectionPlan, setFinalSelectionPlan] = useState<CloneSelectionPlan>(FULL_SELECTION)
   const [confirmTargetName, setConfirmTargetName] = useState('')
   const [force, setForce] = useState(false)
-  const [itemsPage, setItemsPageState] = useState(1)
-  const itemsSize = 20
-  const setItemsPage = useCallback((page: number) => setItemsPageState(page), [])
+  // Página, tamaño y filtros de la tabla de pasos viven en la URL, como el resto de filtros del
+  // producto: recargar o compartir el link conserva la vista.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const itemsPage = parsePage(searchParams.get(ITEMS_PAGE_PARAM))
+  const itemsSize = parsePageSize(searchParams.get(ITEMS_SIZE_PARAM))
+  const itemsStatusFilter = parseStatusFilter(searchParams.get(ITEMS_STATUS_PARAM))
+  const itemsPhaseFilter = parsePhaseFilter(searchParams.get(ITEMS_PHASE_PARAM))
+  const itemsFiltered = itemsStatusFilter !== 'all' || itemsPhaseFilter !== 'all'
+
+  /** Cambia parámetros de la tabla de pasos sin tocar `jobId` ni el resto; `null` borra la clave. */
+  const updateItemsParams = useCallback(
+    (changes: Record<string, string | null>) => {
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current)
+          for (const [key, value] of Object.entries(changes)) {
+            if (value === null) next.delete(key)
+            else next.set(key, value)
+          }
+          return next
+        },
+        { replace: true },
+      )
+    },
+    [setSearchParams],
+  )
+  const setItemsPage = useCallback(
+    (page: number) => updateItemsParams({ [ITEMS_PAGE_PARAM]: page > 1 ? String(page) : null }),
+    [updateItemsParams],
+  )
+  const setItemsSize = useCallback(
+    (size: number) =>
+      updateItemsParams({
+        [ITEMS_SIZE_PARAM]: size === DEFAULT_ITEMS_PAGE_SIZE ? null : String(size),
+        // Cambiar el tamaño invalida el número de página: se vuelve a la primera.
+        [ITEMS_PAGE_PARAM]: null,
+      }),
+    [updateItemsParams],
+  )
+  const setItemsStatusFilter = useCallback(
+    (status: ItemsStatusFilter) =>
+      updateItemsParams({
+        [ITEMS_STATUS_PARAM]: status === 'all' ? null : status,
+        [ITEMS_PAGE_PARAM]: null,
+      }),
+    [updateItemsParams],
+  )
+  const setItemsPhaseFilter = useCallback(
+    (phase: ItemsPhaseFilter) =>
+      updateItemsParams({
+        [ITEMS_PHASE_PARAM]: phase === 'all' ? null : phase,
+        [ITEMS_PAGE_PARAM]: null,
+      }),
+    [updateItemsParams],
+  )
 
   const [actionCooldown, setActionCooldown] = useState(false)
   // Referencia (no estado): solo se usa para cancelar/reprogramar el temporizador del cooldown de
@@ -238,7 +313,10 @@ export function useDatabaseCloneWizard(wizardOptions: WizardOptions = {}): Datab
   // aplicado y, si cambió, se actualiza el estado ahí mismo — evita el ciclo extra de un
   // `useEffect` y el `setState` síncrono dentro de un efecto (ver `use-schema-comparison-wizard`).
   const presetSourceDatabaseId = wizardOptions.presetSourceDatabaseId
-  const presetSourceDetail = useManagedDatabase(presetSourceDatabaseId ?? 0, presetSourceDatabaseId != null)
+  const presetSourceDetail = useManagedDatabase(
+    presetSourceDatabaseId ?? 0,
+    presetSourceDatabaseId != null,
+  )
   const [appliedPresetSourceId, setAppliedPresetSourceId] = useState<number | null>(null)
   if (
     presetSourceDatabaseId != null &&
@@ -262,7 +340,10 @@ export function useDatabaseCloneWizard(wizardOptions: WizardOptions = {}): Datab
   }
 
   // ── Origen: modo "inventario" (todas las BDs gestionadas) ─────────────────────
-  const sourceInventoryOptions = useManagedDatabaseOptions(undefined, plan.sourceMode === 'inventory')
+  const sourceInventoryOptions = useManagedDatabaseOptions(
+    undefined,
+    plan.sourceMode === 'inventory',
+  )
   const inventorySourceOptions = useMemo(
     () => managedDatabasesToSourceOptions(sourceInventoryOptions.data ?? [], serverById),
     [sourceInventoryOptions.data, serverById],
@@ -280,7 +361,8 @@ export function useDatabaseCloneWizard(wizardOptions: WizardOptions = {}): Datab
   const sourceServerOptions = useMemo(() => {
     if (!sourceServerReconcile.data || plan.sourceServerId == null) return []
     const modelIdByManagedId = new Map<number, number | null>()
-    for (const db of sourceServerManagedDbs.data ?? []) modelIdByManagedId.set(db.id, db.model_id ?? null)
+    for (const db of sourceServerManagedDbs.data ?? [])
+      modelIdByManagedId.set(db.id, db.model_id ?? null)
     const server = serverById.get(plan.sourceServerId)
     return reconcileItemsToSourceOptions(
       sourceServerReconcile.data.databases,
@@ -292,7 +374,9 @@ export function useDatabaseCloneWizard(wizardOptions: WizardOptions = {}): Datab
 
   const sourceOptions = plan.sourceMode === 'server' ? sourceServerOptions : inventorySourceOptions
   const sourceOptionsLoading =
-    plan.sourceMode === 'server' ? sourceServerReconcile.isLoading : sourceInventoryOptions.isLoading
+    plan.sourceMode === 'server'
+      ? sourceServerReconcile.isLoading
+      : sourceInventoryOptions.isLoading
   const sourceOptionsError =
     plan.sourceMode === 'server'
       ? sourceServerReconcile.isError
@@ -314,7 +398,8 @@ export function useDatabaseCloneWizard(wizardOptions: WizardOptions = {}): Datab
   const targetExistingOptions = useMemo(() => {
     if (!targetExistingReconcile.data || plan.targetServerId == null) return []
     const modelIdByManagedId = new Map<number, number | null>()
-    for (const db of targetServerManagedDbs.data ?? []) modelIdByManagedId.set(db.id, db.model_id ?? null)
+    for (const db of targetServerManagedDbs.data ?? [])
+      modelIdByManagedId.set(db.id, db.model_id ?? null)
     const server = serverById.get(plan.targetServerId)
     return reconcileItemsToTargetOptions(
       targetExistingReconcile.data.databases,
@@ -355,7 +440,11 @@ export function useDatabaseCloneWizard(wizardOptions: WizardOptions = {}): Datab
     setPlan((prev) => ({ ...prev, cleanMode: mode }))
   }, [])
   const setPlanMode = useCallback((mode: PlanMode) => {
-    setPlan((prev) => ({ ...prev, planMode: mode, adoptTarget: mode === 'complete' ? prev.adoptTarget : false }))
+    setPlan((prev) => ({
+      ...prev,
+      planMode: mode,
+      adoptTarget: mode === 'complete' ? prev.adoptTarget : false,
+    }))
   }, [])
   const setAdoptTarget = useCallback((value: boolean) => {
     setPlan((prev) => ({ ...prev, adoptTarget: value }))
@@ -398,7 +487,6 @@ export function useDatabaseCloneWizard(wizardOptions: WizardOptions = {}): Datab
     setFinalSelectionPlan(FULL_SELECTION)
     setConfirmTargetName('')
     setForce(false)
-    setItemsPageState(1)
     setActionCooldown(false)
     if (cooldownTimerRef.current != null) {
       window.clearTimeout(cooldownTimerRef.current)
@@ -591,7 +679,11 @@ export function useDatabaseCloneWizard(wizardOptions: WizardOptions = {}): Datab
   }, [selectionKind, ruleSpec, closure.data, closure.isStale, checkedList, enterPreview])
 
   // ── Vista 4: preview + confirmación ────────────────────────────────────────────
-  const preview = useClonePreview(jobId ?? 0, finalSelectionPlan, jobId != null && step === 'preview')
+  const preview = useClonePreview(
+    jobId ?? 0,
+    finalSelectionPlan,
+    jobId != null && step === 'preview',
+  )
 
   const handleActionError = useCallback((error: unknown) => {
     if (toApiError(error).status === 429) {
@@ -628,9 +720,19 @@ export function useDatabaseCloneWizard(wizardOptions: WizardOptions = {}): Datab
   }, [preview.data, confirmTargetName, force, execute, handleActionError, onExecuted, jobId])
 
   // ── Vista 6: monitor ────────────────────────────────────────────────────────────
-  const itemsParams = useMemo(() => ({ page: itemsPage, size: itemsSize }), [itemsPage])
+  const itemsParams = useMemo(() => ({ page: itemsPage, size: itemsSize }), [itemsPage, itemsSize])
   const itemsPolling = job.data != null && !CLONE_TERMINAL_STATUSES.has(job.data.status)
-  const items = useCloneItems(jobId ?? 0, itemsParams, jobId != null && step === 'monitor', itemsPolling)
+  const monitorActive = jobId != null && step === 'monitor'
+  // Sin filtro la tabla lee UNA página del servidor (cada 2 s, el seguimiento en vivo de siempre);
+  // con filtro se lee la serie completa y se corta en el cliente.
+  const items = useCloneItems(
+    jobId ?? 0,
+    itemsParams,
+    monitorActive && !itemsFiltered,
+    itemsPolling,
+  )
+  // La serie completa también alimenta el contador de fallidos, aun sin filtro activo.
+  const allItems = useAllCloneItems(jobId ?? 0, monitorActive, itemsPolling)
   const cancelClone = useCallback(() => {
     cancel.mutate()
   }, [cancel])
@@ -757,6 +859,13 @@ export function useDatabaseCloneWizard(wizardOptions: WizardOptions = {}): Datab
 
     itemsPage,
     itemsSize,
+    setItemsSize,
+    itemsStatusFilter,
+    itemsPhaseFilter,
+    setItemsStatusFilter,
+    setItemsPhaseFilter,
+    itemsFiltered,
+    allItems,
     setItemsPage,
     items,
     cancel,

@@ -240,6 +240,7 @@ export const queryKeys = {
     // dos formas tienen que caer en entradas de caché distintas.
     preview: (id: number, plan: string) => ['database-clones', id, 'preview', plan] as const,
     items: (id: number, params: QueryParams) => ['database-clones', id, 'items', params] as const,
+    allItems: (id: number, live: boolean) => ['database-clones', id, 'items', 'all', live] as const,
   },
   cloneBatches: {
     all: ['clone-batches'] as const,

@@ -1,3 +1,4 @@
+import { useId, useMemo } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Badge, Button, DataTable, ErrorState, Pagination, Spinner } from '@/components/ui'
 import { cn, isClipboardAvailable } from '@/lib/utils'
@@ -9,7 +10,19 @@ import {
 } from '@/lib/contracts'
 import { CapabilityHint, useCapabilityGuard } from '@/features/auth'
 import { useCloneDiagnostics } from '../../hooks/use-clone-diagnostics'
+import {
+  ITEMS_PAGE_SIZE_OPTIONS,
+  ITEMS_PHASE_FILTERS,
+  ITEMS_STATUS_FILTERS,
+  countFailedItems,
+  filterCloneItems,
+  paginateInMemory,
+  type ItemsPhaseFilter,
+} from '../../logic/items-filter'
 import type { DatabaseCloneWizard } from '../use-database-clone-wizard'
+
+const PHASE_SELECT_CLASSES =
+  'h-9 rounded-lg border border-input bg-surface px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 const PHASE_ORDER: ClonePhase[] = ['clean', 'structure', 'data', 'adopt', 'done']
 const PHASE_LABELS: Record<ClonePhase, string> = {
@@ -117,7 +130,27 @@ const ITEM_COLUMNS: ColumnDef<CloneItemOut>[] = [
 ]
 
 export function MonitorStep({ wizard }: { wizard: DatabaseCloneWizard }) {
-  const { job, items } = wizard
+  const { job, items, allItems } = wizard
+  const phaseSelectId = useId()
+  const allItemsData = allItems.data
+  const failedCount = useMemo(
+    () => (allItemsData ? countFailedItems(allItemsData) : null),
+    [allItemsData],
+  )
+  // Con filtro activo la tabla sale de la serie completa y se corta aquí; sin filtro es la
+  // página del servidor tal cual (el seguimiento en vivo de siempre).
+  const filteredView = useMemo(() => {
+    if (!wizard.itemsFiltered || !allItemsData) return null
+    const rows = filterCloneItems(allItemsData, wizard.itemsStatusFilter, wizard.itemsPhaseFilter)
+    return paginateInMemory(rows, wizard.itemsPage, wizard.itemsSize)
+  }, [
+    wizard.itemsFiltered,
+    wizard.itemsStatusFilter,
+    wizard.itemsPhaseFilter,
+    wizard.itemsPage,
+    wizard.itemsSize,
+    allItemsData,
+  ])
   // Antes de los early returns: los hooks no pueden quedar detrás de un `return` condicional.
   const diagnostics = useCloneDiagnostics(job.data)
   // `POST /database-clones/{id}/cancel` → `clones.execute`, igual que lanzarlo.
@@ -232,7 +265,7 @@ export function MonitorStep({ wizard }: { wizard: DatabaseCloneWizard }) {
             Pasos ejecutados
           </p>
           {/*
-            La tabla de abajo muestra una página de 50 pasos, y el reparto del tiempo solo cierra
+            La tabla de abajo muestra una página de pasos, y el reparto del tiempo solo cierra
             con la serie completa: estos botones traen TODAS las páginas y entregan el
             diagnóstico ya calculado. Se ofrecen con el job terminado —mientras corre, el reparto
             mediría un job a medio hacer y engañaría más de lo que ayuda.
@@ -264,7 +297,86 @@ export function MonitorStep({ wizard }: { wizard: DatabaseCloneWizard }) {
             </div>
           )}
         </div>
-        {items.isLoading && !items.data ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {failedCount !== null && failedCount > 0 && (
+            <Button
+              variant={wizard.itemsStatusFilter === 'failed' ? 'danger' : 'danger-soft'}
+              size="sm"
+              aria-pressed={wizard.itemsStatusFilter === 'failed'}
+              onClick={() =>
+                wizard.setItemsStatusFilter(
+                  wizard.itemsStatusFilter === 'failed' ? 'all' : 'failed',
+                )
+              }
+            >
+              {failedCount} {failedCount === 1 ? 'paso fallido' : 'pasos fallidos'}
+            </Button>
+          )}
+          <div
+            role="group"
+            aria-label="Filtrar pasos por estado"
+            className="flex flex-wrap gap-1.5"
+          >
+            {ITEMS_STATUS_FILTERS.map((option) => (
+              <Button
+                key={option.value}
+                variant={wizard.itemsStatusFilter === option.value ? 'primary' : 'outline'}
+                size="sm"
+                aria-pressed={wizard.itemsStatusFilter === option.value}
+                onClick={() => wizard.setItemsStatusFilter(option.value)}
+              >
+                {option.label}
+              </Button>
+            ))}
+          </div>
+          <label htmlFor={phaseSelectId} className="sr-only">
+            Filtrar pasos por fase
+          </label>
+          <select
+            id={phaseSelectId}
+            value={wizard.itemsPhaseFilter}
+            onChange={(event) => wizard.setItemsPhaseFilter(event.target.value as ItemsPhaseFilter)}
+            className={PHASE_SELECT_CLASSES}
+          >
+            {ITEMS_PHASE_FILTERS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        {wizard.itemsFiltered && allItems.isLoading && !allItemsData ? (
+          <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
+            <Spinner /> Cargando todos los pasos para filtrar…
+          </div>
+        ) : wizard.itemsFiltered && allItems.isError ? (
+          <ErrorState error={allItems.error} title="No se pudieron cargar los pasos" />
+        ) : filteredView ? (
+          filteredView.total === 0 ? (
+            <p className="text-xs text-muted-foreground">Ningún paso coincide con el filtro.</p>
+          ) : (
+            <>
+              <DataTable
+                data={filteredView.rows}
+                columns={ITEM_COLUMNS}
+                enableGlobalFilter={false}
+                getRowId={(item) => String(item.id)}
+              />
+              <Pagination
+                page={filteredView.page}
+                pages={filteredView.pages}
+                total={filteredView.total}
+                size={filteredView.size}
+                hasNext={filteredView.hasNext}
+                hasPrev={filteredView.hasPrev}
+                onPageChange={wizard.setItemsPage}
+                onSizeChange={wizard.setItemsSize}
+                sizeOptions={ITEMS_PAGE_SIZE_OPTIONS}
+                isFetching={allItems.isFetching}
+              />
+            </>
+          )
+        ) : items.isLoading && !items.data ? (
           <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
             <Spinner /> Cargando pasos…
           </div>
@@ -286,6 +398,8 @@ export function MonitorStep({ wizard }: { wizard: DatabaseCloneWizard }) {
               hasNext={items.data.pagination.has_next}
               hasPrev={items.data.pagination.has_prev}
               onPageChange={wizard.setItemsPage}
+              onSizeChange={wizard.setItemsSize}
+              sizeOptions={ITEMS_PAGE_SIZE_OPTIONS}
               isFetching={items.isFetching}
             />
           </>

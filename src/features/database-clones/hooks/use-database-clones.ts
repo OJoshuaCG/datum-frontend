@@ -2,10 +2,11 @@ import { useDeferredValue, useMemo } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { queryKeys } from '@/lib/api/query-keys'
 import type { QueryParams } from '@/lib/api/client'
-import type { CloneObjectRef, CloneStatus } from '@/lib/contracts'
+import { PAGINATION, type CloneObjectRef, type CloneStatus } from '@/lib/contracts'
 import {
   getCloneObjects,
   getDatabaseClone,
+  fetchAllCloneItems,
   listDatabaseClones,
   listCloneItems,
   previewDatabaseClone,
@@ -84,7 +85,11 @@ function sortedKeys(refs: CloneObjectRef[]): string[] {
  * en realidad todavía describen la selección ANTERIOR — el caller debe bloquear cualquier acción
  * que dependa del cierre (p. ej. confirmar la selección) mientras `isStale` sea `true`.
  */
-export function useCloneResolveSelection(id: number, selection: CloneObjectRef[], enabled: boolean) {
+export function useCloneResolveSelection(
+  id: number,
+  selection: CloneObjectRef[],
+  enabled: boolean,
+) {
   const deferredSelection = useDeferredValue(selection)
   const keys = useMemo(() => sortedKeys(deferredSelection), [deferredSelection])
   const isStale = selection !== deferredSelection
@@ -127,5 +132,25 @@ export function useCloneItems(id: number, params: QueryParams, enabled: boolean,
     enabled: enabled && Number.isFinite(id) && id > 0,
     placeholderData: keepPreviousData,
     refetchInterval: poll ? 2000 : false,
+  })
+}
+
+/** Intervalo de refresco de la serie completa mientras el job corre (más lento que la página). */
+const ALL_ITEMS_POLL_MS = 5000
+
+/**
+ * TODOS los pasos del job, para el contador de fallidos y los filtros: el backend no filtra
+ * `/items` por estado ni fase, así que se recorre la paginación (al tope de `size`) y se filtra
+ * en el cliente. La tabla sin filtro sigue usando `useCloneItems` (una página, cada 2 s).
+ */
+export function useAllCloneItems(id: number, enabled: boolean, poll: boolean) {
+  return useQuery({
+    // `poll` en la clave: al pasar a terminal la clave cambia y fuerza UNA lectura final, así los
+    // últimos pasos fallidos no quedan fuera por el intervalo de 5 s.
+    queryKey: queryKeys.databaseClones.allItems(id, poll),
+    queryFn: ({ signal }) => fetchAllCloneItems(id, signal, PAGINATION.maxSize),
+    enabled: enabled && Number.isFinite(id) && id > 0,
+    placeholderData: keepPreviousData,
+    refetchInterval: poll ? ALL_ITEMS_POLL_MS : false,
   })
 }

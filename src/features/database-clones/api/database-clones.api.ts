@@ -59,7 +59,10 @@ export function resolveCloneSelection(
   body: CloneResolveSelectionIn,
   signal?: AbortSignal,
 ): Promise<CloneClosureOut> {
-  return mutateData('POST', `${base(id)}/resolve-selection`, cloneClosureOutSchema, { body, signal })
+  return mutateData('POST', `${base(id)}/resolve-selection`, cloneClosureOutSchema, {
+    body,
+    signal,
+  })
 }
 
 /**
@@ -106,13 +109,19 @@ export function listCloneItems(
 export async function fetchAllCloneItems(
   id: number,
   signal?: AbortSignal,
+  size?: number,
 ): Promise<CloneItemOut[]> {
-  const first = await listCloneItems(id, { page: 1 }, signal)
+  // `size` opcional: el filtro de la pantalla de detalle pasa el tope del backend
+  // (`PAGINATION.maxSize`, que ya respeta su 422) para recorrer 1 000+ pasos en pocas requests.
+  const sizeParam: QueryParams = size === undefined ? {} : { size }
+  const first = await listCloneItems(id, { page: 1, ...sizeParam }, signal)
   const { pages } = first.pagination
   if (pages <= 1) return first.items
 
   const rest = await Promise.all(
-    Array.from({ length: pages - 1 }, (_, i) => listCloneItems(id, { page: i + 2 }, signal)),
+    Array.from({ length: pages - 1 }, (_, i) =>
+      listCloneItems(id, { page: i + 2, ...sizeParam }, signal),
+    ),
   )
   // Reordenar por `seq` y no confiar en el orden de llegada: `Promise.all` preserva el orden
   // del array, pero el backend solo garantiza el orden DENTRO de cada página.
