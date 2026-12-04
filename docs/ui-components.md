@@ -492,7 +492,9 @@ Las piezas de la separación de deberes (v29 §8; flujo en
   Dos `DataTable` (tarjetas bajo `md`): cuentas sin excepción y excepciones vivas, con
   `still_violating` como insignia roja «Sigue combinando».
 - **`SodWarningsBanner`** (`features/auth/components`): montado en `AppShell`, fuera del boundary
-  por sección. Un `Callout` por regla de `/auth/me.sod_warnings`; no se puede cerrar.
+  por sección. UN solo aviso compacto para todas las reglas de `/auth/me.sod_warnings` (una línea con las
+  combinaciones y «Ver detalle» con el texto largo). Se puede descartar solo por sesión del
+  navegador (`sessionStorage`); reaparece en una sesión nueva o si cambia la combinación.
 
 `GatewayUserAccessPage` (`/gateway-users/:userId/accesos`, en `features/gateway-users`) es el
 editor de accesos de una persona, que antes era un modal: cabecera con el usuario y su rol base,
