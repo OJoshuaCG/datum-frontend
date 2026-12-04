@@ -1,0 +1,150 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { queryKeys } from '@/lib/api/query-keys'
+import { toApiError } from '@/lib/api/errors'
+import { useToast } from '@/lib/toast/use-toast'
+import { notifyMutationError, useSession } from '@/features/auth'
+import { PENDING_DUPLICATE_CODE, PENDING_SQL_CHANGED_CODE } from '@/lib/contracts'
+import {
+  decidePending,
+  getDestructiveMigrationDetail,
+  getPendingApprovalCount,
+  listPendingApprovals,
+  type PendingDecision,
+} from '../api/pending-approvals.api'
+
+/**
+ * Cada cuánto se vuelve a pedir el contador del menú. Constante y a propósito lenta: el contador
+ * es una pista, no un canal en vivo, y cada pestaña abierta lo pide. Se detiene con la pestaña en
+ * segundo plano (`refetchIntervalInBackground: false`) y se refresca al volver a ella.
+ */
+export const PENDING_COUNT_REFRESH_MS = 60_000
+
+/**
+ * Contador y tipos visibles para el menú. Solo se pide con sesión cargada. Un 403 (la persona no
+ * ve ningún tipo) no se reintenta: el mismo pedido da el mismo 403, y el menú esconde la entrada.
+ */
+export function usePendingApprovalCount() {
+  const { admin } = useSession()
+  return useQuery({
+    queryKey: queryKeys.pendingApprovals.count(),
+    queryFn: ({ signal }) => getPendingApprovalCount(signal),
+    enabled: admin !== null,
+    retry: false,
+    staleTime: PENDING_COUNT_REFRESH_MS / 2,
+    refetchInterval: PENDING_COUNT_REFRESH_MS,
+    refetchIntervalInBackground: false,
+  })
+}
+
+export interface PendingListParams {
+  type?: string
+  page: number
+  size: number
+}
+
+/** La lista, filtrada por tipo y paginada por el servidor. */
+export function usePendingApprovals(params: PendingListParams, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.pendingApprovals.list({ ...params }),
+    queryFn: ({ signal }) => listPendingApprovals(params, signal),
+    placeholderData: keepPreviousData,
+    enabled,
+  })
+}
+
+/** El SQL, los motivos y la huella de una migración destructiva. Se pide al abrir el detalle. */
+export function useDestructiveMigrationDetail(migrationId: number | null) {
+  return useQuery({
+    queryKey: queryKeys.pendingApprovals.destructiveDetail(migrationId ?? 0),
+    queryFn: ({ signal }) => getDestructiveMigrationDetail(migrationId ?? 0, signal),
+    enabled: migrationId !== null,
+    // El detalle es lo que se firma: nunca se sirve uno viejo como si fuera de hoy.
+    staleTime: 0,
+    retry: false,
+  })
+}
+
+/** Resultado de decidir, para que la pantalla elija el aviso sin mirar el error crudo. */
+export type DecisionOutcome = 'done' | 'sql_changed' | 'already_resolved' | 'failed'
+
+interface DecideCallbacks {
+  onOutcome: (outcome: DecisionOutcome) => void
+}
+
+/**
+ * Aprobar o rechazar. Un botón que se deshabilita con `isPending` evita el doble clic en pantalla;
+ * el backend además es idempotente: la segunda aprobación responde 409 y acá no rompe nada.
+ *
+ * - `sql_changed`: el SQL cambió; se invalida el detalle para que se vuelva a leer.
+ * - 409 `duplicate` / 404: otra persona ya decidió; se refresca la lista y el contador.
+ * - Cualquier otro error va al toast compartido (`notifyMutationError`).
+ */
+export function useDecidePending({ onOutcome }: DecideCallbacks) {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+
+  const refreshEverythingAffected = (decision: PendingDecision) => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.pendingApprovals.all })
+    switch (decision.type) {
+      case 'access_elevation':
+        void queryClient.invalidateQueries({ queryKey: queryKeys.accessRequests.all })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.gatewayUsers.all })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.authz.sodReport() })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.auth.me() })
+        break
+      case 'capability_grant':
+        void queryClient.invalidateQueries({ queryKey: queryKeys.capabilityGrants.all })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.authz.sodReport() })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.auth.me() })
+        break
+      case 'data_access':
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.managedDatabases.dataCredential(decision.managedDatabaseId),
+        })
+        break
+      case 'destructive_migration':
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.destructiveApprovals.byModel(decision.modelId),
+        })
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.databaseModels.migrations(decision.modelId),
+        })
+        break
+    }
+  }
+
+  return useMutation<void, unknown, PendingDecision>({
+    mutationFn: decidePending,
+    retry: false,
+    onSuccess: (_result, decision) => {
+      refreshEverythingAffected(decision)
+      toast.success(decision.kind === 'approve' ? 'Pendiente aprobado' : 'Pendiente rechazado')
+      onOutcome('done')
+    },
+    onError: (error, decision) => {
+      const apiError = toApiError(error)
+      if (apiError.code === PENDING_SQL_CHANGED_CODE) {
+        if (decision.type === 'destructive_migration') {
+          void queryClient.invalidateQueries({
+            queryKey: queryKeys.pendingApprovals.destructiveDetail(decision.migrationId),
+          })
+        }
+        void queryClient.invalidateQueries({ queryKey: queryKeys.pendingApprovals.all })
+        onOutcome('sql_changed')
+        return
+      }
+      if (apiError.code === PENDING_DUPLICATE_CODE || apiError.status === 404) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.pendingApprovals.all })
+        onOutcome('already_resolved')
+        return
+      }
+      notifyMutationError(
+        toast,
+        error,
+        decision.kind === 'approve' ? 'No se pudo aprobar' : 'No se pudo rechazar',
+        apiError.message,
+      )
+      onOutcome('failed')
+    },
+  })
+}

@@ -324,6 +324,18 @@ export const queryKeys = {
     detail: (id: number) => ['access-requests', 'detail', id] as const,
   },
   /**
+   * Bandeja «Pendientes» (api-reference §26). Todo cuelga de `all`: decidir un pendiente cambia la
+   * lista, el contador del menú y el detalle a la vez. El contador tiene su propia clave para
+   * poder sondearlo sin invalidar la lista que alguien está leyendo.
+   */
+  pendingApprovals: {
+    all: ['pending-approvals'] as const,
+    list: (params: QueryParams) => ['pending-approvals', 'list', params] as const,
+    count: () => ['pending-approvals', 'count'] as const,
+    destructiveDetail: (migrationId: number) =>
+      ['pending-approvals', 'destructive-detail', migrationId] as const,
+  },
+  /**
    * Tokens de agente (§3). El secreto del alta NO se cachea en ningún lado: viaja una sola vez y
    * vive en el estado local de la vista de entrega hasta que el operador la cierra.
    */

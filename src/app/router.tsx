@@ -94,6 +94,10 @@ const PermissionProfilesPage = lazyPage(
   () => import('@/features/permission-profiles'),
   'PermissionProfilesPage',
 )
+const PendingApprovalsPage = lazyPage(
+  () => import('@/features/pending-approvals'),
+  'PendingApprovalsPage',
+)
 const AdminPage = lazyPage(() => import('@/features/admin'), 'AdminPage')
 const GatewayUsersPage = lazyPage(() => import('@/features/gateway-users'), 'GatewayUsersPage')
 const GatewayUserAccessPage = lazyPage(
@@ -210,6 +214,9 @@ export const router = createBrowserRouter([
           { path: 'integration-tokens', element: <IntegrationTokensPage /> },
           // Lectura de la auditoría (v29 §11.3): solo `audit.read` (`security_officer`).
           { path: 'audit-log', element: <AuditLogPage /> },
+          // Bandeja de lo que espera aprobación (api-reference §26). Solo lectura: decidir usa los
+          // endpoints de cada tipo, con sus permisos.
+          { path: 'pending-approvals', element: <PendingApprovalsPage /> },
           { path: 'admin', element: <AdminPage /> },
           // Autoservicio de la propia sesión: «Mi acceso», «Mis sesiones» (que antes era una
           // pestaña de Administración; `/admin?tab=sessions` redirige acá) y «Contraseña».

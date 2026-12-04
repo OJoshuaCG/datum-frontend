@@ -1,6 +1,8 @@
 import { NavLink } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useCapabilities } from '@/features/auth/hooks/use-capabilities'
+import { usePendingApprovalCount } from '@/features/pending-approvals/hooks/use-pending-approvals'
+import { toApiError } from '@/lib/api/errors'
 import { CAPABILITIES, type Capability } from '@/lib/contracts'
 import { cn } from '@/lib/utils'
 import { BrandLogo } from './BrandLogo'
@@ -20,7 +22,32 @@ interface NavItem {
 
 const iconClass = 'h-5 w-5 shrink-0'
 
+/** Ruta de la bandeja: el menú le agrega el contador y la esconde si la persona no ve ningún tipo. */
+const PENDING_APPROVALS_NAV_PATH = '/pending-approvals'
+
+/** Por encima de esto el contador se muestra como «99+»: un número largo desborda la pastilla. */
+const PENDING_BADGE_MAX = 99
+
 const NAV_ITEMS: NavItem[] = [
+  {
+    to: PENDING_APPROVALS_NAV_PATH,
+    label: 'Pendientes',
+    icon: (
+      <svg viewBox="0 0 24 24" className={iconClass} fill="none" stroke="currentColor" aria-hidden>
+        <path
+          d="M4 13l2.5-7.5A1.5 1.5 0 0 1 7.9 4.5h8.2a1.5 1.5 0 0 1 1.4 1L20 13v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18v-5z"
+          strokeWidth="1.6"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M4 13h4.5l1 2h5l1-2H20"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    ),
+  },
   {
     to: '/servers',
     label: 'Servidores',
@@ -236,6 +263,7 @@ const NAV_ITEMS: NavItem[] = [
  * figure aquí cae en una sección final sin título, así que olvidarla nunca la esconde.
  */
 const NAV_SECTIONS: ReadonlyArray<{ title: string; paths: readonly string[] }> = [
+  { title: 'Aprobaciones', paths: [PENDING_APPROVALS_NAV_PATH] },
   {
     title: 'Infraestructura',
     paths: ['/servers', '/server-users', '/managed-databases', '/permission-profiles'],
@@ -268,7 +296,19 @@ const brandIcon = <BrandLogo variant="icon" className="h-8" />
 
 export function Sidebar({ onNavigate, collapsed = false, onToggleCollapse }: SidebarProps) {
   const { can } = useCapabilities()
-  const items = NAV_ITEMS.filter((item) => !item.anyOf || item.anyOf.some(can))
+  const pendingCount = usePendingApprovalCount()
+  // Sin ningún tipo visible (403 o `types_visible` vacío) la bandeja no le sirve a esta persona.
+  // Mientras carga o si el contador falla por otra causa, la entrada se queda (sin número).
+  // Se mira solo el status: el contrato dice «403 si no ves ningún tipo», sin exigir un código.
+  const hidePendingApprovals =
+    (pendingCount.error !== null && toApiError(pendingCount.error).status === 403) ||
+    (pendingCount.data !== undefined && pendingCount.data.types_visible.length === 0)
+  const pendingTotal = pendingCount.data?.total ?? 0
+  const items = NAV_ITEMS.filter(
+    (item) =>
+      (item.to !== PENDING_APPROVALS_NAV_PATH || !hidePendingApprovals) &&
+      (!item.anyOf || item.anyOf.some(can)),
+  )
   const groupedPaths = new Set(NAV_SECTIONS.flatMap((section) => section.paths))
   const sections: Array<{ title?: string; items: NavItem[] }> = NAV_SECTIONS.map((section) => ({
     title: section.title,
@@ -328,6 +368,13 @@ export function Sidebar({ onNavigate, collapsed = false, onToggleCollapse }: Sid
           </>
         )}
       </div>
+      {/* Región viva fuera del enlace: el lector de pantalla oye el cambio sin mover el foco. Se
+          vacía en 0 para que el número deje de anunciarse. */}
+      <span className="sr-only" role="status" aria-live="polite">
+        {pendingTotal > 0
+          ? `${pendingTotal} ${pendingTotal === 1 ? 'pendiente' : 'pendientes'} de aprobación`
+          : ''}
+      </span>
       {visibleSections.map((section, sectionIndex) => (
         <div key={section.title ?? 'otros'} className="flex flex-col gap-1">
           {section.title &&
@@ -348,7 +395,7 @@ export function Sidebar({ onNavigate, collapsed = false, onToggleCollapse }: Sid
               aria-label={collapsed ? item.label : undefined}
               className={({ isActive }) =>
                 cn(
-                  'flex items-center gap-3 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  'relative flex items-center gap-3 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                   collapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2',
                   isActive
                     ? 'bg-primary/10 text-primary'
@@ -358,6 +405,17 @@ export function Sidebar({ onNavigate, collapsed = false, onToggleCollapse }: Sid
             >
               {item.icon}
               {!collapsed && item.label}
+              {item.to === PENDING_APPROVALS_NAV_PATH && pendingTotal > 0 && (
+                <span
+                  aria-hidden
+                  className={cn(
+                    'rounded-full bg-primary px-1.5 text-xs font-semibold leading-5 text-primary-foreground',
+                    collapsed ? 'absolute right-1 top-1 min-w-5 text-center' : 'ml-auto',
+                  )}
+                >
+                  {pendingTotal > PENDING_BADGE_MAX ? `${PENDING_BADGE_MAX}+` : pendingTotal}
+                </span>
+              )}
             </NavLink>
           ))}
         </div>

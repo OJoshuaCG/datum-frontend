@@ -136,6 +136,18 @@ Los 14 endpoints bajo `/api/v1/integration/*` son la **machine API**: los llama 
 | `POST /integration/databases/{db_id}/migrations/rollback` | — | Machine API, not consumed by the SPA (scope destructivo) |
 | `POST /integration/databases/{db_id}/migrations/stamp` | — | Machine API, not consumed by the SPA (scope destructivo) |
 
+## Pendientes (`/pending-approvals`)
+
+Bandeja de solo lectura de lo que espera una aprobación (api-reference §26). Aprobar y rechazar
+**no** tienen endpoint propio: la pantalla llama a los que ya existían para cada tipo.
+
+| # | Endpoint | Estado | Dónde |
+|---|---|---|---|
+| §26 | `GET /pending-approvals` | ✅ | `PendingApprovalsPage` (`/pending-approvals`; `usePendingApprovals`). Paginado por el servidor; filtro por tipo (`?tipo=`), página y detalle abierto (`?item=<tipo>:<id>`) en la URL. Vacía, cargando, error con «Reintentar» y 403 con `ForbiddenState`. Los botones salen de `actions` y `can_decide`: sin `can_decide` solo se muestra el motivo |
+| §26 | `GET /pending-approvals/count` | ✅ | Contador del `Sidebar` (`usePendingApprovalCount`, refresco cada 60 s, aviso `aria-live`, oculto en 0). Un 403 o `types_visible` vacío esconde la entrada del menú; también alimenta las pestañas de tipo |
+| §26 | `GET /pending-approvals/destructive-migrations/{id}` | ✅ | `DestructiveMigrationSection` (`useDestructiveMigrationDetail`): SQL exacto, motivos por motor y bases bloqueadas. Su `sql_hash` viaja como `expected_sql_hash`; el `409 destructive_approval.sql_changed` recarga el detalle y el `409 duplicate` cierra con aviso. Sin «Rechazar» (el backend no lo tiene) |
+| §26 | Decisión por tipo (endpoints existentes) | ✅ | `destructive_migration` → `POST /database-models/{id}/migrations/{version}/destructive-approvals`; `access_elevation` → `POST /access-requests/{id}/approve\|reject`; `capability_grant` → `POST /capability-grants/{id}/approve\|reject`; `data_access` → `POST /managed-databases/{id}/data-access/approve` y `DELETE …/data-access`. Las destructivas piden repetir el nombre del blueprint y un motivo |
+
 ## Auditoría (`/audit-log`)
 
 Lectura del rastro de `audit_log` (v29 §11). Solo `audit.read`, que tiene solo `security_officer`:

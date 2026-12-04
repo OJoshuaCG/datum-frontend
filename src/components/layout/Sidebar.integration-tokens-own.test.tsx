@@ -7,7 +7,13 @@ import { meFixture } from '@/test/fixtures/authz-catalog'
 import { Sidebar } from './Sidebar'
 
 function mockMe(me: Record<string, unknown>) {
-  server.use(http.get('http://localhost/api/v1/auth/me', () => HttpResponse.json({ data: me })))
+  server.use(
+    http.get('http://localhost/api/v1/auth/me', () => HttpResponse.json({ data: me })),
+    // El menú pide el contador de pendientes; estos tests no lo ejercen, así que va en cero.
+    http.get('http://localhost/api/v1/pending-approvals/count', () =>
+      HttpResponse.json({ data: { total: 0, by_type: {}, types_visible: ['access_elevation'] } }),
+    ),
+  )
 }
 
 // El catálogo de fixtures es anterior a `integration_tokens.own`: la capacidad se pasa explícita.
