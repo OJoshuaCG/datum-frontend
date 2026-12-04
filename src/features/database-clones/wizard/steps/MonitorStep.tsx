@@ -1,4 +1,4 @@
-import { useId, useMemo } from 'react'
+import { useId } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Badge, Button, DataTable, ErrorState, Pagination, Spinner } from '@/components/ui'
 import { cn, isClipboardAvailable } from '@/lib/utils'
@@ -14,12 +14,11 @@ import {
   ITEMS_PAGE_SIZE_OPTIONS,
   ITEMS_PHASE_FILTERS,
   ITEMS_STATUS_FILTERS,
-  countFailedItems,
-  filterCloneItems,
-  paginateInMemory,
   type ItemsPhaseFilter,
 } from '../../logic/items-filter'
+import { CLONE_ERROR_CODES } from '../messages'
 import type { DatabaseCloneWizard } from '../use-database-clone-wizard'
+import { toApiError } from '@/lib/api/errors'
 
 const PHASE_SELECT_CLASSES =
   'h-9 rounded-lg border border-input bg-surface px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -130,27 +129,13 @@ const ITEM_COLUMNS: ColumnDef<CloneItemOut>[] = [
 ]
 
 export function MonitorStep({ wizard }: { wizard: DatabaseCloneWizard }) {
-  const { job, items, allItems } = wizard
+  const { job, items } = wizard
   const phaseSelectId = useId()
-  const allItemsData = allItems.data
-  const failedCount = useMemo(
-    () => (allItemsData ? countFailedItems(allItemsData) : null),
-    [allItemsData],
-  )
-  // Con filtro activo la tabla sale de la serie completa y se corta aquí; sin filtro es la
-  // página del servidor tal cual (el seguimiento en vivo de siempre).
-  const filteredView = useMemo(() => {
-    if (!wizard.itemsFiltered || !allItemsData) return null
-    const rows = filterCloneItems(allItemsData, wizard.itemsStatusFilter, wizard.itemsPhaseFilter)
-    return paginateInMemory(rows, wizard.itemsPage, wizard.itemsSize)
-  }, [
-    wizard.itemsFiltered,
-    wizard.itemsStatusFilter,
-    wizard.itemsPhaseFilter,
-    wizard.itemsPage,
-    wizard.itemsSize,
-    allItemsData,
-  ])
+  // Conteo por estado que entrega el servidor (respeta la fase elegida, no el estado): sirve para
+  // el contador aunque la tabla muestre otro estado.
+  const failedCount = items.data?.meta.status_counts.failed ?? null
+  const hasInvalidFilter =
+    items.isError && toApiError(items.error).code === CLONE_ERROR_CODES.invalidItemFilter
   // Antes de los early returns: los hooks no pueden quedar detrás de un `return` condicional.
   const diagnostics = useCloneDiagnostics(job.data)
   // `POST /database-clones/{id}/cancel` → `clones.execute`, igual que lanzarlo.
@@ -298,7 +283,7 @@ export function MonitorStep({ wizard }: { wizard: DatabaseCloneWizard }) {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {failedCount !== null && failedCount > 0 && (
+          {failedCount !== null && (failedCount > 0 || wizard.itemsStatusFilter === 'failed') && (
             <Button
               variant={wizard.itemsStatusFilter === 'failed' ? 'danger' : 'danger-soft'}
               size="sm"
@@ -345,40 +330,27 @@ export function MonitorStep({ wizard }: { wizard: DatabaseCloneWizard }) {
             ))}
           </select>
         </div>
-        {wizard.itemsFiltered && allItems.isLoading && !allItemsData ? (
-          <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
-            <Spinner /> Cargando todos los pasos para filtrar…
-          </div>
-        ) : wizard.itemsFiltered && allItems.isError ? (
-          <ErrorState error={allItems.error} title="No se pudieron cargar los pasos" />
-        ) : filteredView ? (
-          filteredView.total === 0 ? (
-            <p className="text-xs text-muted-foreground">Ningún paso coincide con el filtro.</p>
-          ) : (
-            <>
-              <DataTable
-                data={filteredView.rows}
-                columns={ITEM_COLUMNS}
-                enableGlobalFilter={false}
-                getRowId={(item) => String(item.id)}
-              />
-              <Pagination
-                page={filteredView.page}
-                pages={filteredView.pages}
-                total={filteredView.total}
-                size={filteredView.size}
-                hasNext={filteredView.hasNext}
-                hasPrev={filteredView.hasPrev}
-                onPageChange={wizard.setItemsPage}
-                onSizeChange={wizard.setItemsSize}
-                sizeOptions={ITEMS_PAGE_SIZE_OPTIONS}
-                isFetching={allItems.isFetching}
-              />
-            </>
-          )
-        ) : items.isLoading && !items.data ? (
+        {items.isLoading && !items.data ? (
           <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
             <Spinner /> Cargando pasos…
+          </div>
+        ) : hasInvalidFilter ? (
+          <div className="flex flex-col items-start gap-2">
+            <ErrorState
+              error={items.error}
+              title="Filtro de pasos no válido"
+              message="El servidor no reconoce el estado o la fase elegidos. Quitá los filtros para ver todos los pasos."
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                wizard.setItemsStatusFilter('all')
+                wizard.setItemsPhaseFilter('all')
+              }}
+            >
+              Quitar filtros
+            </Button>
           </div>
         ) : items.isError ? (
           <ErrorState error={items.error} title="No se pudieron cargar los pasos" />
@@ -403,6 +375,8 @@ export function MonitorStep({ wizard }: { wizard: DatabaseCloneWizard }) {
               isFetching={items.isFetching}
             />
           </>
+        ) : wizard.itemsFiltered ? (
+          <p className="text-xs text-muted-foreground">Ningún paso coincide con el filtro.</p>
         ) : (
           <p className="text-xs text-muted-foreground">Aún no hay pasos registrados.</p>
         )}

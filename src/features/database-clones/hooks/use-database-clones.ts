@@ -2,11 +2,10 @@ import { useDeferredValue, useMemo } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { queryKeys } from '@/lib/api/query-keys'
 import type { QueryParams } from '@/lib/api/client'
-import { PAGINATION, type CloneObjectRef, type CloneStatus } from '@/lib/contracts'
+import { type CloneObjectRef, type CloneStatus } from '@/lib/contracts'
 import {
   getCloneObjects,
   getDatabaseClone,
-  fetchAllCloneItems,
   listDatabaseClones,
   listCloneItems,
   previewDatabaseClone,
@@ -121,36 +120,20 @@ export function useClonePreview(id: number, plan: CloneSelectionPlan, enabled: b
 }
 
 /**
- * Pasos ejecutados, paginados (Vista 6): se llena incrementalmente durante el polling.
+ * Pasos ejecutados, paginados (Vista 6): se llena incrementalmente durante el polling. `params`
+ * lleva `page`, `size` y, si hay filtro, `status`/`kind`: el servidor filtra y pagina, y `meta`
+ * trae el conteo por estado (contador de fallidos).
  * `poll` debe reflejar si el job aún no llegó a un estado terminal — si no, esta tabla se
  * queda congelada en la última página cargada mientras el job sigue avanzando en el motor.
  */
 export function useCloneItems(id: number, params: QueryParams, enabled: boolean, poll: boolean) {
   return useQuery({
-    queryKey: queryKeys.databaseClones.items(id, params),
+    // `poll` en la clave: al pasar a terminal la clave cambia y fuerza UNA lectura final, así los
+    // últimos pasos (y el contador de fallidos) no quedan a medias por el intervalo de 2 s.
+    queryKey: [...queryKeys.databaseClones.items(id, params), poll] as const,
     queryFn: ({ signal }) => listCloneItems(id, params, signal),
     enabled: enabled && Number.isFinite(id) && id > 0,
     placeholderData: keepPreviousData,
     refetchInterval: poll ? 2000 : false,
-  })
-}
-
-/** Intervalo de refresco de la serie completa mientras el job corre (más lento que la página). */
-const ALL_ITEMS_POLL_MS = 5000
-
-/**
- * TODOS los pasos del job, para el contador de fallidos y los filtros: el backend no filtra
- * `/items` por estado ni fase, así que se recorre la paginación (al tope de `size`) y se filtra
- * en el cliente. La tabla sin filtro sigue usando `useCloneItems` (una página, cada 2 s).
- */
-export function useAllCloneItems(id: number, enabled: boolean, poll: boolean) {
-  return useQuery({
-    // `poll` en la clave: al pasar a terminal la clave cambia y fuerza UNA lectura final, así los
-    // últimos pasos fallidos no quedan fuera por el intervalo de 5 s.
-    queryKey: queryKeys.databaseClones.allItems(id, poll),
-    queryFn: ({ signal }) => fetchAllCloneItems(id, signal, PAGINATION.maxSize),
-    enabled: enabled && Number.isFinite(id) && id > 0,
-    placeholderData: keepPreviousData,
-    refetchInterval: poll ? ALL_ITEMS_POLL_MS : false,
   })
 }

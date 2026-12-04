@@ -379,6 +379,27 @@ export async function fetchPage<T extends z.ZodTypeAny>(
   return { items: result.data, pagination: result.pagination }
 }
 
+/**
+ * GET paginado cuyo envelope trae además `meta` (p. ej. los conteos por estado del detalle de un
+ * clon). Retorna `{ items, pagination, meta }`; `meta` se valida con el esquema que pase la capa API.
+ */
+export async function fetchPageWithMeta<T extends z.ZodTypeAny, M extends z.ZodTypeAny>(
+  path: string,
+  itemSchema: T,
+  metaSchema: M,
+  options?: RequestOptions,
+): Promise<Page<z.infer<T>> & { meta: z.infer<M> }> {
+  const envelopeSchema = paginatedEnvelope(itemSchema).extend({ meta: metaSchema })
+  const result = await apiRequest('GET', path, envelopeSchema, options)
+  // El tipo mapeado de Zod con `extend` genérico no es indexable; el validador ya garantizó `meta`.
+  const { data, pagination, meta } = result as {
+    data: z.infer<T>[]
+    pagination: Page<unknown>['pagination']
+    meta: z.infer<M>
+  }
+  return { items: data, pagination, meta }
+}
+
 /** GET de lista NO paginada (p. ej. `/privileges`); retorna el array. */
 export async function fetchList<T extends z.ZodTypeAny>(
   path: string,

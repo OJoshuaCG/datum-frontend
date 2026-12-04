@@ -1,9 +1,4 @@
-import {
-  PAGINATION,
-  type CloneItemKind,
-  type CloneItemOut,
-  type CloneItemStatus,
-} from '@/lib/contracts'
+import { PAGINATION, type CloneItemKind } from '@/lib/contracts'
 
 /** Parámetros de URL del detalle de un clon (comparten espacio con `jobId` y los demás). */
 export const ITEMS_PAGE_PARAM = 'pasosPagina'
@@ -18,8 +13,8 @@ export const DEFAULT_ITEMS_PAGE_SIZE = 50
 export const ITEMS_PAGE_SIZE_OPTIONS = [25, 50, 100, 200]
 
 /**
- * Grupos de estado del filtro. `all` no filtra. Un paso sin estado todavía (`status: null`) se
- * trata como pendiente, igual que lo muestra la tabla.
+ * Grupos de estado del filtro. `all` no filtra; el resto viaja tal cual como `status` al servidor
+ * (que cuenta como `pending` también los pasos sin estado todavía).
  */
 export type ItemsStatusFilter = 'all' | 'failed' | 'skipped' | 'applied'
 export type ItemsPhaseFilter = 'all' | CloneItemKind
@@ -65,40 +60,4 @@ export function parsePageSize(raw: string | null): number {
 export function parsePage(raw: string | null): number {
   const requested = Math.floor(Number(raw))
   return Number.isFinite(requested) && requested >= 1 ? requested : 1
-}
-
-function matchesStatus(item: CloneItemOut, filter: ItemsStatusFilter): boolean {
-  if (filter === 'all') return true
-  const status: CloneItemStatus = item.status ?? 'pending'
-  return status === filter
-}
-
-export function filterCloneItems(
-  items: CloneItemOut[],
-  status: ItemsStatusFilter,
-  phase: ItemsPhaseFilter,
-): CloneItemOut[] {
-  return items.filter(
-    (item) => matchesStatus(item, status) && (phase === 'all' || item.kind === phase),
-  )
-}
-
-export function countFailedItems(items: CloneItemOut[]): number {
-  return items.filter((item) => item.status === 'failed').length
-}
-
-/** Corte de una lista ya filtrada en la forma que espera `Pagination`. */
-export function paginateInMemory<T>(rows: T[], page: number, size: number) {
-  const pages = Math.max(1, Math.ceil(rows.length / size))
-  const currentPage = Math.min(page, pages)
-  const start = (currentPage - 1) * size
-  return {
-    rows: rows.slice(start, start + size),
-    page: currentPage,
-    pages,
-    total: rows.length,
-    size,
-    hasNext: currentPage < pages,
-    hasPrev: currentPage > 1,
-  }
 }

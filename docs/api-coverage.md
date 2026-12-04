@@ -442,7 +442,7 @@ a partir de `backend/docs/features/database-clone.md`.
 | `POST /database-clones/{id}/resolve-selection` | ✅ | Cierre de dependencias de una selección parcial |
 | `POST /database-clones/{id}/preview` | ✅ | Plan resuelto + `confirm_token` |
 | `POST /database-clones/{id}/execute` | ✅ | Encola la ejecución (aquí `force` va en el cuerpo, no en la query) |
-| `GET /database-clones/{id}/items` | ✅ | Monitor de pasos ejecutados; `size` elegible (25–200, en la URL). El backend no filtra por estado/fase: el filtro y el contador de fallidos recorren todas las páginas y filtran en el cliente |
+| `GET /database-clones/{id}/items` | ✅ | Monitor de pasos ejecutados; `size` elegible (25–200, en la URL). Filtros `status` (`pending`/`applied`/`failed`/`skipped`) y `kind` (fase) los resuelve el servidor y viajan en la misma petición que la página (con el polling en vivo de siempre); `meta.status_counts` alimenta el contador de fallidos. Un valor inválido da 422 `clone.invalid_item_filter` (mensaje claro y «Quitar filtros») |
 | `POST /database-clones/{id}/cancel` | ✅ | Cancelación cooperativa |
 
 ### Lote de clonación (`/database-clones/lotes`)

@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { queryKeys } from '@/lib/api/query-keys'
 import { toApiError } from '@/lib/api/errors'
+import type { QueryParams } from '@/lib/api/client'
 import type {
   CloneCleanMode,
   CloneObjectOut,
@@ -23,7 +24,6 @@ import {
 import { useServerUserOptions } from '@/features/server-users/hooks/use-server-user-options'
 import {
   CLONE_TERMINAL_STATUSES,
-  useAllCloneItems,
   useCloneItems,
   useCloneObjects,
   useCloneResolveSelection,
@@ -209,10 +209,9 @@ export interface DatabaseCloneWizard {
   itemsPhaseFilter: ItemsPhaseFilter
   setItemsStatusFilter: (status: ItemsStatusFilter) => void
   setItemsPhaseFilter: (phase: ItemsPhaseFilter) => void
-  /** Hay filtro activo: la tabla sale de la serie completa y se pagina en el cliente. */
+  /** Hay filtro activo (estado o fase): se manda al servidor junto con la página. */
   itemsFiltered: boolean
   items: ReturnType<typeof useCloneItems>
-  allItems: ReturnType<typeof useAllCloneItems>
   cancel: ReturnType<typeof useCancelDatabaseClone>
   cancelClone: () => void
 
@@ -720,19 +719,18 @@ export function useDatabaseCloneWizard(wizardOptions: WizardOptions = {}): Datab
   }, [preview.data, confirmTargetName, force, execute, handleActionError, onExecuted, jobId])
 
   // ── Vista 6: monitor ────────────────────────────────────────────────────────────
-  const itemsParams = useMemo(() => ({ page: itemsPage, size: itemsSize }), [itemsPage, itemsSize])
+  // Filtros y paginación los resuelve el servidor (`status`/`kind` en el query); `all` no se envía.
+  const itemsParams = useMemo<QueryParams>(() => {
+    const params: QueryParams = { page: itemsPage, size: itemsSize }
+    if (itemsStatusFilter !== 'all') params.status = itemsStatusFilter
+    if (itemsPhaseFilter !== 'all') params.kind = itemsPhaseFilter
+    return params
+  }, [itemsPage, itemsSize, itemsStatusFilter, itemsPhaseFilter])
   const itemsPolling = job.data != null && !CLONE_TERMINAL_STATUSES.has(job.data.status)
   const monitorActive = jobId != null && step === 'monitor'
-  // Sin filtro la tabla lee UNA página del servidor (cada 2 s, el seguimiento en vivo de siempre);
-  // con filtro se lee la serie completa y se corta en el cliente.
-  const items = useCloneItems(
-    jobId ?? 0,
-    itemsParams,
-    monitorActive && !itemsFiltered,
-    itemsPolling,
-  )
-  // La serie completa también alimenta el contador de fallidos, aun sin filtro activo.
-  const allItems = useAllCloneItems(jobId ?? 0, monitorActive, itemsPolling)
+  // Una sola consulta cada 2 s mientras el job corre; su `meta.status_counts` alimenta el contador
+  // de fallidos sin recorrer todas las páginas.
+  const items = useCloneItems(jobId ?? 0, itemsParams, monitorActive, itemsPolling)
   const cancelClone = useCallback(() => {
     cancel.mutate()
   }, [cancel])
@@ -865,7 +863,6 @@ export function useDatabaseCloneWizard(wizardOptions: WizardOptions = {}): Datab
     setItemsStatusFilter,
     setItemsPhaseFilter,
     itemsFiltered,
-    allItems,
     setItemsPage,
     items,
     cancel,

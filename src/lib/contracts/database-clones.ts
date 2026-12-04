@@ -383,3 +383,19 @@ export const cloneItemOutSchema = z.object({
   executed_at: z.string().nullable(),
 })
 export type CloneItemOut = z.infer<typeof cloneItemOutSchema>
+
+/**
+ * `meta` del detalle de un clon: conteo de pasos por estado del job completo. Respeta el filtro
+ * `kind` pero NO `status`, así que sirve para los números de las pestañas mientras se mira un solo
+ * estado. Las cuatro claves vienen siempre.
+ */
+export const cloneItemsMetaSchema = z.object({
+  status_counts: z.object({
+    pending: z.number().int(),
+    applied: z.number().int(),
+    failed: z.number().int(),
+    skipped: z.number().int(),
+  }),
+})
+export type CloneItemsMeta = z.infer<typeof cloneItemsMetaSchema>
+export type CloneItemStatusCounts = CloneItemsMeta['status_counts']

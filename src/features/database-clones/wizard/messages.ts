@@ -39,6 +39,8 @@ export const CLONE_ERROR_CODES = {
   tokenMismatch: 'clone.token_mismatch',
   targetAlreadyExists: 'clone.target_already_exists',
   targetNotFound: 'clone.target_not_found',
+  // Filtro de pasos (`status`/`kind`) con un valor fuera de la lista: 422 del detalle del clon.
+  invalidItemFilter: 'clone.invalid_item_filter',
 } as const
 
 // `Map` y no un objeto: un código como `constructor` no puede resolverse contra el prototipo.

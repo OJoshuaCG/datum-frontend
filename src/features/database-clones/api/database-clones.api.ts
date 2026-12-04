@@ -1,8 +1,15 @@
-import { fetchData, fetchPage, mutateData, type QueryParams } from '@/lib/api/client'
+import {
+  fetchData,
+  fetchPage,
+  fetchPageWithMeta,
+  mutateData,
+  type QueryParams,
+} from '@/lib/api/client'
 import {
   cloneClosureOutSchema,
   cloneInventoryOutSchema,
   cloneItemOutSchema,
+  cloneItemsMetaSchema,
   cloneListItemOutSchema,
   clonePreviewOutSchema,
   cloneSummaryOutSchema,
@@ -11,6 +18,7 @@ import {
   type CloneExecuteIn,
   type CloneInventoryOut,
   type CloneItemOut,
+  type CloneItemsMeta,
   type CloneListItemOut,
   type ClonePreviewIn,
   type ClonePreviewOut,
@@ -82,13 +90,20 @@ export function executeDatabaseClone(id: number, body: CloneExecuteIn): Promise<
   return mutateData('POST', `${base(id)}/execute`, cloneSummaryOutSchema, { body })
 }
 
-/** `GET .../items` — pasos ejecutados, paginados y ordenados por `seq`. */
+/**
+ * `GET .../items` — pasos ejecutados, paginados y ordenados por `seq`. Acepta `status` y `kind`
+ * (el servidor filtra; un valor fuera de la lista da 422 `clone.invalid_item_filter`) y devuelve
+ * `meta.status_counts` con el conteo por estado del job completo.
+ */
 export function listCloneItems(
   id: number,
   params: QueryParams,
   signal?: AbortSignal,
-): Promise<Page<CloneItemOut>> {
-  return fetchPage(`${base(id)}/items`, cloneItemOutSchema, { query: params, signal })
+): Promise<Page<CloneItemOut> & { meta: CloneItemsMeta }> {
+  return fetchPageWithMeta(`${base(id)}/items`, cloneItemOutSchema, cloneItemsMetaSchema, {
+    query: params,
+    signal,
+  })
 }
 
 /**
