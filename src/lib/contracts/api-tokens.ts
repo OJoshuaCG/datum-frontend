@@ -74,6 +74,12 @@ export const apiTokenOutSchema = z.object({
   last_used_at: z.string().nullable().optional(),
   revoked_at: z.string().nullable().optional(),
   note: z.string().nullable().optional(),
+  /**
+   * El token de agente puede leer bases SIN blueprint (sin proyecto) de cualquier proyecto. Las
+   * demás condiciones siguen rigiendo (entorno que admite agentes, opt-in de la base, sin veto).
+   * `optional().default(false)` tolera un backend que aún no lo devuelve.
+   */
+  can_read_unassigned_databases: z.boolean().optional().default(false),
   /** `revoked_at` nulo Y `expires_at` futuro. Lo calcula el backend: no lo recalcules en la UI. */
   active: z.boolean(),
   created_at: z.string(),
@@ -114,19 +120,29 @@ export const apiTokenCreateSchema = z.object({
     .max(API_TOKEN_MAX_TTL_DAYS, `Máximo ${API_TOKEN_MAX_TTL_DAYS} días`)
     .optional(),
   note: z.string().nullable().optional(),
+  /** Omitido = `false` en el servidor. Activarlo exige `environments.write` o `access.admin`. */
+  can_read_unassigned_databases: z.boolean().optional(),
 })
 export type ApiTokenCreate = z.infer<typeof apiTokenCreateSchema>
 
 /**
- * `ApiTokenUpdate` — `PATCH /api-tokens/{token_pk}`. Reemplaza la lista COMPLETA de scopes; no
- * suma ni resta. Mínimo uno: un token sin permisos no sirve para nada y lo correcto es revocarlo,
- * así que la lista vacía es un 422 y el formulario no deja enviarla. Nombre, vencimiento,
- * proyecto y secreto no cambian, por eso el cuerpo es solo `scopes`.
+ * `ApiTokenUpdate` — `PATCH /api-tokens/{token_pk}`. Acepta `scopes` y/o
+ * `can_read_unassigned_databases`; al menos uno (`{}` o campos de más son 422). `scopes` reemplaza
+ * la lista COMPLETA, no suma ni resta, y con mínimo uno: un token sin permisos no sirve y lo
+ * correcto es revocarlo. El formulario manda solo lo que cambió: reenviar el flag encendido en el
+ * token de otra persona exigiría `environments.write` o `access.admin` aunque nadie lo tocara.
+ * Nombre, vencimiento, proyecto y secreto no cambian.
  */
-export const apiTokenScopesUpdateSchema = z.object({
-  scopes: z.array(z.string()).min(1, 'Elegí al menos un permiso'),
-})
-export type ApiTokenScopesUpdate = z.infer<typeof apiTokenScopesUpdateSchema>
+export const apiTokenUpdateSchema = z
+  .object({
+    scopes: z.array(z.string()).min(1, 'Elegí al menos un permiso').optional(),
+    can_read_unassigned_databases: z.boolean().optional(),
+  })
+  .refine(
+    (body) => body.scopes !== undefined || body.can_read_unassigned_databases !== undefined,
+    'Indicá al menos un cambio',
+  )
+export type ApiTokenUpdate = z.infer<typeof apiTokenUpdateSchema>
 
 /**
  * Códigos de `detail.public_context.code` (§3).
@@ -143,5 +159,7 @@ export const API_TOKEN_ERROR_CODES = {
   ttlTooLong: 'api_token.ttl_too_long',
   scopeNotAllowed: 'api_token.scope_not_allowed',
   notFound: 'api_token.not_found',
+  /** 403 al encender `can_read_unassigned_databases` sin `environments.write` ni `access.admin`. */
+  forbidden: 'access.forbidden',
   alreadyRevoked: 'api_token.already_revoked',
 } as const

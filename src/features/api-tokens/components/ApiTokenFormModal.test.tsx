@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/test/server'
@@ -52,5 +52,44 @@ describe('ApiTokenFormModal — scopes de agente', () => {
 
     expect(screen.getByRole('button', { name: 'Quitar catalogs.read' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'catalogs.read' })).toBeDisabled()
+  })
+})
+
+describe('ApiTokenFormModal — bases sin proyecto asignado', () => {
+  const LABEL = 'Ver bases de datos sin proyecto asignado'
+
+  it('nace apagada y, con access.admin, se puede encender', async () => {
+    server.use(
+      http.get(`${API}/auth/me`, () =>
+        HttpResponse.json({ data: meFixture({ global_capabilities: ['access_admin'] }) }),
+      ),
+      http.get(`${API}/authz/catalog`, () => HttpResponse.json({ data: CATALOG_FIXTURE })),
+      http.get(`${API}/projects`, () => HttpResponse.json(pageOf([]))),
+    )
+    const user = userEvent.setup()
+    renderWithProviders(<ApiTokenFormModal open onClose={() => {}} onCreated={() => {}} />)
+
+    const checkbox = await screen.findByRole('checkbox', { name: LABEL })
+    expect(checkbox).not.toBeChecked()
+    await waitFor(() => expect(checkbox).toBeEnabled())
+    await user.click(checkbox)
+    expect(checkbox).toBeChecked()
+  })
+
+  it('sin environments.write ni access.admin queda bloqueada con el motivo visible', async () => {
+    server.use(
+      http.get(`${API}/auth/me`, () =>
+        HttpResponse.json({
+          data: meFixture({ role: 'viewer', capabilities: ['tokens.own'] }),
+        }),
+      ),
+      http.get(`${API}/authz/catalog`, () => HttpResponse.json({ data: CATALOG_FIXTURE })),
+      http.get(`${API}/projects`, () => HttpResponse.json(pageOf([]))),
+    )
+    renderWithProviders(<ApiTokenFormModal open onClose={() => {}} onCreated={() => {}} />)
+
+    const checkbox = await screen.findByRole('checkbox', { name: LABEL })
+    await waitFor(() => expect(checkbox).toBeDisabled())
+    expect(screen.getByText(/requiere el permiso/)).toBeVisible()
   })
 })

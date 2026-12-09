@@ -18,6 +18,7 @@ import { useCreateApiToken } from '../hooks/use-api-tokens'
 import { apiTokenErrorMessage } from '../messages'
 import { useAgentScopeCeiling } from '../hooks/use-agent-scope-ceiling'
 import { ScopesPicker } from './ScopesPicker'
+import { UnassignedDatabasesField } from './UnassignedDatabasesField'
 
 interface ApiTokenFormModalProps {
   open: boolean
@@ -34,6 +35,7 @@ export function ApiTokenFormModal({ open, onClose, onCreated }: ApiTokenFormModa
   const [scopes, setScopes] = useState<string[]>([])
   const [ttlDays, setTtlDays] = useState(String(API_TOKEN_DEFAULT_TTL_DAYS))
   const [note, setNote] = useState('')
+  const [canReadUnassigned, setCanReadUnassigned] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const ceiling = useAgentScopeCeiling()
 
@@ -59,6 +61,7 @@ export function ApiTokenFormModal({ open, onClose, onCreated }: ApiTokenFormModa
         scopes: scopes.length > 0 ? scopes : undefined,
         expires_in_days: ttlNumber,
         note: note.trim() || undefined,
+        can_read_unassigned_databases: canReadUnassigned,
       },
       {
         onSuccess: onCreated,
@@ -133,6 +136,8 @@ export function ApiTokenFormModal({ open, onClose, onCreated }: ApiTokenFormModa
             </>
           }
         />
+
+        <UnassignedDatabasesField checked={canReadUnassigned} onChange={setCanReadUnassigned} />
 
         <Input
           label="Vence en (días)"

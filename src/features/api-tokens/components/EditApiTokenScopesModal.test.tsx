@@ -22,6 +22,7 @@ const token: ApiTokenOut = {
   revoked_at: null,
   note: null,
   active: true,
+  can_read_unassigned_databases: false,
   created_at: '2026-09-09T12:00:00Z',
 }
 
@@ -161,5 +162,102 @@ describe('EditApiTokenScopesModal', () => {
     await waitFor(() => expect(calls).toBe(2))
     expect(prompts).toBe(1)
     await waitFor(() => expect(closed).toBe(true))
+  })
+
+  describe('casilla «Ver bases de datos sin proyecto asignado»', () => {
+    const LABEL = 'Ver bases de datos sin proyecto asignado'
+
+    function mockUser(overrides: Parameters<typeof meFixture>[0]) {
+      server.use(
+        http.get(`${API}/auth/me`, () => HttpResponse.json({ data: meFixture(overrides) })),
+        http.get(`${API}/authz/catalog`, () => HttpResponse.json({ data: CATALOG_FIXTURE })),
+      )
+    }
+
+    it('con access.admin se activa y el PATCH manda solo el flag', async () => {
+      mockUser({ global_capabilities: ['access_admin'] })
+      let received: unknown = null
+      server.use(
+        http.patch(`${API}/api-tokens/:pk`, async ({ request }) => {
+          received = await request.json()
+          return HttpResponse.json({ data: { ...token, can_read_unassigned_databases: true } })
+        }),
+      )
+      const user = userEvent.setup()
+      renderWithProviders(<EditApiTokenScopesModal open token={token} onClose={() => {}} />)
+
+      const checkbox = await screen.findByRole('checkbox', { name: LABEL })
+      await waitFor(() => expect(checkbox).toBeEnabled())
+      await user.click(checkbox)
+      await user.click(screen.getByRole('button', { name: 'Guardar permisos' }))
+
+      await waitFor(() => expect(received).toEqual({ can_read_unassigned_databases: true }))
+    })
+
+    it('sin environments.write ni access.admin queda bloqueada, con el motivo visible', async () => {
+      mockUser({ role: 'viewer', capabilities: ['tokens.own'] })
+      renderWithProviders(<EditApiTokenScopesModal open token={token} onClose={() => {}} />)
+
+      const checkbox = await screen.findByRole('checkbox', { name: LABEL })
+      await waitFor(() => expect(checkbox).toBeDisabled())
+      expect(screen.getByText(/requiere el permiso/)).toBeVisible()
+    })
+
+    it('con el flag encendido y sin la capacidad, se puede apagar', async () => {
+      mockUser({ role: 'viewer', capabilities: ['tokens.own'] })
+      let received: unknown = null
+      server.use(
+        http.patch(`${API}/api-tokens/:pk`, async ({ request }) => {
+          received = await request.json()
+          return HttpResponse.json({ data: { ...token, can_read_unassigned_databases: false } })
+        }),
+      )
+      const user = userEvent.setup()
+      renderWithProviders(
+        <EditApiTokenScopesModal
+          open
+          token={{ ...token, can_read_unassigned_databases: true }}
+          onClose={() => {}}
+        />,
+      )
+
+      const checkbox = await screen.findByRole('checkbox', { name: LABEL })
+      expect(checkbox).toBeChecked()
+      expect(checkbox).toBeEnabled()
+      await user.click(checkbox)
+      await user.click(screen.getByRole('button', { name: 'Guardar permisos' }))
+
+      await waitFor(() => expect(received).toEqual({ can_read_unassigned_databases: false }))
+    })
+
+    it('un 403 access.forbidden se muestra con role=alert y copy propio', async () => {
+      mockUser({ global_capabilities: ['access_admin'] })
+      server.use(
+        http.patch(`${API}/api-tokens/:pk`, () =>
+          HttpResponse.json(
+            {
+              detail: {
+                msg: 'Sin permiso.',
+                type: 'AppHttpException',
+                public_context: { code: 'access.forbidden' },
+              },
+            },
+            { status: 403 },
+          ),
+        ),
+      )
+      const user = userEvent.setup()
+      renderWithProviders(<EditApiTokenScopesModal open token={token} onClose={() => {}} />)
+
+      const checkbox = await screen.findByRole('checkbox', { name: LABEL })
+      await waitFor(() => expect(checkbox).toBeEnabled())
+      await user.click(checkbox)
+      await user.click(screen.getByRole('button', { name: 'Guardar permisos' }))
+
+      const alerts = await screen.findAllByText(/requiere environments\.write o access\.admin/, {
+        selector: 'p',
+      })
+      expect(alerts.some((el) => el.getAttribute('role') === 'alert')).toBe(true)
+    })
   })
 })

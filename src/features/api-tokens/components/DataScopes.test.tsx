@@ -74,6 +74,7 @@ function tokenExpiringIn(days: number, scopes: string[]): ApiTokenOut {
     revoked_at: null,
     note: null,
     active: true,
+    can_read_unassigned_databases: false,
     created_at: '2026-09-09T12:00:00Z',
   }
 }

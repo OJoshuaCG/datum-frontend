@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { Button, Callout, Modal } from '@/components/ui'
 import { toApiError } from '@/lib/api/errors'
-import { API_TOKEN_ERROR_CODES, type ApiTokenOut } from '@/lib/contracts'
+import { API_TOKEN_ERROR_CODES, type ApiTokenOut, type ApiTokenUpdate } from '@/lib/contracts'
 import { useUpdateApiTokenScopes } from '../hooks/use-api-tokens'
 import { apiTokenErrorMessage } from '../messages'
 import { useAgentScopeCeiling } from '../hooks/use-agent-scope-ceiling'
 import { ScopesPicker } from './ScopesPicker'
+import { UnassignedDatabasesField } from './UnassignedDatabasesField'
 
 interface EditApiTokenScopesModalProps {
   open: boolean
@@ -22,12 +23,15 @@ export function EditApiTokenScopesModal({ open, token, onClose }: EditApiTokenSc
   const update = useUpdateApiTokenScopes()
   const ceiling = useAgentScopeCeiling()
   const [scopes, setScopes] = useState<string[]>(token.scopes)
+  const [canReadUnassigned, setCanReadUnassigned] = useState(token.can_read_unassigned_databases)
   const [formError, setFormError] = useState<string | null>(null)
 
   // Lista vacía = 422: un token sin permisos no sirve, se revoca. Y sin cambios no hay nada que
   // enviar (y evita un paso de step-up y una fila de auditoría vacíos).
-  const unchanged =
+  const scopesUnchanged =
     scopes.length === token.scopes.length && scopes.every((scope) => token.scopes.includes(scope))
+  const unassignedUnchanged = canReadUnassigned === token.can_read_unassigned_databases
+  const unchanged = scopesUnchanged && unassignedUnchanged
   // Si el backend fija un tope propio de vida para los permisos de datos y a este token le queda
   // más, el servidor lo rechaza (422 `ttl_too_long`) y `apiTokenErrorMessage` muestra el error con
   // el `max_days` real: el tope no viaja al cliente, así que no se anticipa con un número fijo.
@@ -35,8 +39,13 @@ export function EditApiTokenScopesModal({ open, token, onClose }: EditApiTokenSc
 
   const submit = () => {
     setFormError(null)
+    // Solo lo que cambió: reenviar el flag encendido en el token de otra persona exigiría
+    // `environments.write` o `access.admin` aunque no se lo toque.
+    const body: ApiTokenUpdate = {}
+    if (!scopesUnchanged) body.scopes = scopes
+    if (!unassignedUnchanged) body.can_read_unassigned_databases = canReadUnassigned
     update.mutate(
-      { tokenPk: token.id, body: { scopes } },
+      { tokenPk: token.id, body },
       {
         onSuccess: onClose,
         onError: (error) => {
@@ -77,6 +86,8 @@ export function EditApiTokenScopesModal({ open, token, onClose }: EditApiTokenSc
           ceiling={ceiling}
           description="Dejá al menos uno: un token sin permisos no sirve, y si ya no hace falta lo correcto es revocarlo. El servidor intersecta lo que pidas con el techo de agente, así que el token puede quedar con menos de lo que elijas."
         />
+
+        <UnassignedDatabasesField checked={canReadUnassigned} onChange={setCanReadUnassigned} />
 
         <Callout tone="warning" title="Ampliar un token ya repartido">
           Quien tenga este token va a poder hacer lo nuevo desde su próxima llamada, sin cambiar

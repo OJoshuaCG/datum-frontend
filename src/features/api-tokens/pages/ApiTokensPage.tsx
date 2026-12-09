@@ -98,6 +98,21 @@ export function ApiTokensPage() {
           ),
       },
       {
+        id: 'unassigned',
+        header: 'Sin proyecto',
+        cell: ({ row }) =>
+          row.original.can_read_unassigned_databases ? (
+            <Badge
+              tone="warning"
+              title="Puede leer bases de datos sin blueprint, y por tanto sin proyecto, en cualquier proyecto."
+            >
+              Ve bases sin proyecto
+            </Badge>
+          ) : (
+            <span className="text-xs text-muted-foreground">No</span>
+          ),
+      },
+      {
         id: 'estado',
         header: 'Estado',
         cell: ({ row }) => <TokenStateBadge token={row.original} />,

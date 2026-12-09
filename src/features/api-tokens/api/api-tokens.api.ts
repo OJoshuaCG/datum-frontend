@@ -5,7 +5,7 @@ import {
   type ApiTokenCreate,
   type ApiTokenCreatedOut,
   type ApiTokenOut,
-  type ApiTokenScopesUpdate,
+  type ApiTokenUpdate,
   type Page,
 } from '@/lib/contracts'
 
@@ -38,15 +38,12 @@ export function revokeApiToken(tokenPk: number): Promise<ApiTokenOut> {
 }
 
 /**
- * `PATCH /api-tokens/{token_pk}` — reemplaza los scopes de un token vivo; devuelve la fila
+ * `PATCH /api-tokens/{token_pk}` — cambia los scopes y/o `can_read_unassigned_databases` de un token vivo; devuelve la fila
  * actualizada. El bearer no cambia: los scopes viven en la fila, así que rige desde la llamada
  * siguiente sin reemitir. Exige step-up (lo resuelve `client.ts`).
  *
  * ⚠️ Igual que el `DELETE`, `tokenPk` es el `id` numérico, NO el `token_id` del bearer.
  */
-export function updateApiTokenScopes(
-  tokenPk: number,
-  body: ApiTokenScopesUpdate,
-): Promise<ApiTokenOut> {
+export function updateApiTokenScopes(tokenPk: number, body: ApiTokenUpdate): Promise<ApiTokenOut> {
   return mutateData('PATCH', `${BASE}/${tokenPk}`, apiTokenOutSchema, { body })
 }

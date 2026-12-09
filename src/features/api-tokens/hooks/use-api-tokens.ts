@@ -7,7 +7,7 @@ import {
   API_TOKEN_ERROR_CODES,
   PROJECT_ERROR_CODES,
   type ApiTokenCreate,
-  type ApiTokenScopesUpdate,
+  type ApiTokenUpdate,
 } from '@/lib/contracts'
 import {
   createApiToken,
@@ -106,7 +106,7 @@ export function useUpdateApiTokenScopes() {
   const queryClient = useQueryClient()
   const toast = useToast()
   return useMutation({
-    mutationFn: ({ tokenPk, body }: { tokenPk: number; body: ApiTokenScopesUpdate }) =>
+    mutationFn: ({ tokenPk, body }: { tokenPk: number; body: ApiTokenUpdate }) =>
       updateApiTokenScopes(tokenPk, body),
     onSuccess: (token) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.apiTokens.all })

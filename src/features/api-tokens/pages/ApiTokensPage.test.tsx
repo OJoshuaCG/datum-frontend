@@ -21,6 +21,7 @@ function tokenRow(id: number, name: string, overrides: Record<string, unknown> =
     revoked_at: null,
     note: null,
     active: true,
+    can_read_unassigned_databases: false,
     created_at: '2026-09-09T12:00:00Z',
     ...overrides,
   }
@@ -70,5 +71,32 @@ describe('ApiTokensPage — editar permisos', () => {
     await screen.findByText('Tokens de agente')
     expect(screen.queryByRole('button', { name: /Editar permisos de/ })).not.toBeInTheDocument()
     expect(screen.queryByText('ci-activo')).not.toBeInTheDocument()
+  })
+})
+
+describe('ApiTokensPage — bases sin proyecto asignado', () => {
+  it('marca con un badge solo los tokens que pueden leer bases sin proyecto', async () => {
+    server.use(
+      http.get(`${API}/auth/me`, () =>
+        HttpResponse.json({ data: meFixture({ global_capabilities: ['access_admin'] }) }),
+      ),
+      http.get(`${API}/authz/catalog`, () => HttpResponse.json({ data: CATALOG_FIXTURE })),
+      http.get(`${API}/api-tokens`, () =>
+        HttpResponse.json({
+          data: [
+            tokenRow(1, 'ci-abierto', { can_read_unassigned_databases: true }),
+            tokenRow(2, 'ci-normal'),
+          ],
+          pagination,
+        }),
+      ),
+    )
+    renderWithProviders(<ApiTokensPage />)
+
+    // Tabla y tarjetas móviles se dibujan a la vez: el badge aparece una vez por vista y solo
+    // para el token con el flag.
+    const badges = await screen.findAllByText('Ve bases sin proyecto')
+    expect(badges.length).toBeGreaterThanOrEqual(1)
+    expect(badges.length).toBeLessThanOrEqual(2)
   })
 })

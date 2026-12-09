@@ -34,6 +34,8 @@ export function apiTokenErrorMessage(error: ApiError): string | null {
     // estaba abierto. Reusa el código de `/projects`; acá es un campo inválido, no la ruta.
     case PROJECT_ERROR_CODES.notFound:
       return 'El proyecto elegido ya no existe. Refrescá el selector y elegí otro.'
+    case API_TOKEN_ERROR_CODES.forbidden:
+      return 'Tu rol no permite activar «Ver bases de datos sin proyecto asignado»: requiere environments.write o access.admin. Podés apagarlo o pedirle el permiso a quien administra accesos.'
     case API_TOKEN_ERROR_CODES.notFound:
       return 'Este token ya no existe. Refrescá el listado.'
     case API_TOKEN_ERROR_CODES.alreadyRevoked:
