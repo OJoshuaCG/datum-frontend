@@ -7,6 +7,7 @@ import {
   readonlyCredentialErrorMessage,
   readonlyCredentialState,
   readonlyProcGrantErrorMessage,
+  readonlyValidity,
   readonlyViolationLabel,
   showsProcGrantControl,
 } from './readonly-credential'
@@ -268,5 +269,29 @@ describe('contrato de readonly-credential/routine-bodies', () => {
     expect(READONLY_PROC_ACK_TEXT).toBe(
       'Entiendo que SELECT ON mysql.proc es server-wide: expone el código de las rutinas de TODAS las bases de datos de este servidor, incluidas las que están fuera del proyecto o excluidas, y que solo el filtrado del gateway lo contiene.',
     )
+  })
+})
+
+describe('readonlyValidity', () => {
+  it('sin fecha o con una ilegible no hay medidor', () => {
+    expect(readonlyValidity(null, NOW)).toBeNull()
+    expect(readonlyValidity('no-es-fecha', NOW)).toBeNull()
+  })
+
+  it('cuenta los días que faltan y la fracción de la ventana, leyendo la fecha como UTC', () => {
+    const verifiedAt = new Date(NOW - 10 * DAY_MS).toISOString().replace('Z', '')
+    const validity = readonlyValidity(verifiedAt, NOW)
+    expect(validity?.daysLeft).toBe(READONLY_MAX_AGE_DAYS - 10)
+    expect(validity?.remainingRatio).toBeCloseTo(
+      (READONLY_MAX_AGE_DAYS - 10) / READONLY_MAX_AGE_DAYS,
+    )
+    expect(validity?.expiresAtIso).toBe(
+      new Date(NOW + (READONLY_MAX_AGE_DAYS - 10) * DAY_MS).toISOString(),
+    )
+  })
+
+  it('vencida queda en cero, nunca negativa', () => {
+    const verifiedAt = new Date(NOW - (READONLY_MAX_AGE_DAYS + 5) * DAY_MS).toISOString()
+    expect(readonlyValidity(verifiedAt, NOW)).toMatchObject({ daysLeft: 0, remainingRatio: 0 })
   })
 })

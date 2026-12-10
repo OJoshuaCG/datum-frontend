@@ -84,6 +84,18 @@ describe('ReadonlyCredentialPanel — estados', () => {
     )
 
     expect(screen.getByText('Verificada')).toBeInTheDocument()
+    // El medidor dice cuánto falta para que el MCP la rechace: 30 − 2 días completos.
+    expect(screen.getByText('Vigencia restante')).toBeInTheDocument()
+    expect(screen.getByText('27 días')).toBeInTheDocument()
+  })
+
+  it('sin verificar no muestra el medidor de vigencia', () => {
+    mockSession({ canAdmin: true })
+    renderWithProviders(
+      <ReadonlyCredentialPanel server={serverWith({ has_readonly_credential: true })} />,
+    )
+
+    expect(screen.queryByText('Vigencia restante')).not.toBeInTheDocument()
   })
 
   it('verificada hace más de 30 días se muestra vencida', () => {
@@ -96,6 +108,7 @@ describe('ReadonlyCredentialPanel — estados', () => {
 
     expect(screen.getByText('Verificación vencida')).toBeInTheDocument()
     expect(screen.getByText(/El MCP la rechaza/)).toBeInTheDocument()
+    expect(screen.getByText('Vencida')).toBeInTheDocument()
   })
 })
 

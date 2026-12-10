@@ -66,9 +66,47 @@ export function readonlyCredentialState(
   if (!server.has_readonly_credential) return 'missing'
   const verifiedAt = server.readonly_verified_at
   if (!verifiedAt) return 'unverified'
-  const ms = Date.parse(HAS_TIMEZONE.test(verifiedAt) ? verifiedAt : `${verifiedAt}Z`)
-  if (Number.isNaN(ms)) return 'unverified'
+  const ms = parseUtcMs(verifiedAt)
+  if (ms === null) return 'unverified'
   return nowMs - ms > READONLY_MAX_AGE_DAYS * DAY_MS ? 'stale' : 'verified'
+}
+
+/** Lee un instante UTC del backend (con o sin zona). `null` si no se puede interpretar. */
+function parseUtcMs(value: string): number | null {
+  const ms = Date.parse(HAS_TIMEZONE.test(value) ? value : `${value}Z`)
+  return Number.isNaN(ms) ? null : ms
+}
+
+/** Vigencia de la última verificación, para el medidor del panel. */
+export interface ReadonlyValidity {
+  /** Instante (ISO, UTC) en que el gate deja de aceptar la verificación. */
+  expiresAtIso: string
+  /** Días completos que faltan; `0` si ya venció. */
+  daysLeft: number
+  /** Fracción de la ventana que queda, acotada a [0, 1]: es el ancho del medidor. */
+  remainingRatio: number
+}
+
+/**
+ * Cuánto le queda a la verificación antes de que el MCP la rechace. Usa la misma ventana
+ * (`READONLY_MAX_AGE_DAYS`) que `readonlyCredentialState`, así que hereda su carácter de PISTA:
+ * si el operador cambió el máximo en el backend, la fecha mostrada es orientativa.
+ */
+export function readonlyValidity(
+  verifiedAt: string | null | undefined,
+  nowMs: number,
+): ReadonlyValidity | null {
+  if (!verifiedAt) return null
+  const verifiedMs = parseUtcMs(verifiedAt)
+  if (verifiedMs === null) return null
+  const windowMs = READONLY_MAX_AGE_DAYS * DAY_MS
+  const expiresAtMs = verifiedMs + windowMs
+  const remainingMs = Math.max(0, expiresAtMs - nowMs)
+  return {
+    expiresAtIso: new Date(expiresAtMs).toISOString(),
+    daysLeft: Math.floor(remainingMs / DAY_MS),
+    remainingRatio: Math.min(1, remainingMs / windowMs),
+  }
 }
 
 /** ¿El MCP puede leer este servidor? Solo con la credencial verificada y vigente. */

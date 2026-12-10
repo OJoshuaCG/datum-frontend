@@ -9,21 +9,25 @@ import {
   CardHeader,
   CardTitle,
   Checkbox,
+  ChevronRightIcon,
   ConfirmDialog,
+  KeyIcon,
   type BadgeTone,
 } from '@/components/ui'
 import { CapabilityHint, useCapabilityGuard } from '@/features/auth'
 import { toApiError } from '@/lib/api/errors'
 import { CAPABILITIES, READONLY_PROC_ACK_TEXT, type ServerOut } from '@/lib/contracts'
-import { formatUtcDateTime } from '@/lib/utils'
+import { cn, formatDateTime, formatUtcDateTime } from '@/lib/utils'
 import {
   READONLY_MAX_AGE_DAYS,
   READONLY_PROBE_FAILED,
   procGrantOutcome,
   readonlyCredentialState,
+  readonlyValidity,
   readonlyViolationLabel,
   showsProcGrantControl,
   type ReadonlyCredentialState,
+  type ReadonlyValidity,
 } from '../readonly-credential'
 import {
   useClearReadonlyCredential,
@@ -52,6 +56,68 @@ function stateExplanation(state: ReadonlyCredentialState, verifiedAt: string | n
     case 'verified':
       return `Verificada el ${formatUtcDateTime(verifiedAt)}. El MCP la usa para leer el catálogo; vence a los ${READONLY_MAX_AGE_DAYS} días.`
   }
+}
+
+/** Por debajo de estos días el medidor pasa a ámbar: hay que agendar la re-verificación. */
+const EXPIRY_WARNING_DAYS = 7
+
+function formatDaysLeft(days: number): string {
+  if (days === 0) return 'Menos de 1 día'
+  return days === 1 ? '1 día' : `${days} días`
+}
+
+/**
+ * Vigencia de la verificación en tres cifras y una barra. La frase de estado ya dice QUÉ pasa;
+ * esto dice CUÁNDO, que es lo que el operador necesita para no enterarse por un agente que falla.
+ */
+function ValidityReadout({
+  verifiedAt,
+  validity,
+}: {
+  verifiedAt: string
+  validity: ReadonlyValidity
+}) {
+  const isExpired = validity.remainingRatio === 0
+  const isExpiringSoon = !isExpired && validity.daysLeft < EXPIRY_WARNING_DAYS
+  const meterColor = isExpired ? 'bg-error' : isExpiringSoon ? 'bg-warning' : 'bg-success'
+  return (
+    <div className="rounded-lg border border-border">
+      <dl className="grid divide-y divide-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+        <div className="flex flex-col gap-1 px-4 py-3">
+          <dt className="text-xs text-muted-foreground">Última verificación</dt>
+          <dd className="text-sm font-semibold text-foreground tabular-nums">
+            {formatUtcDateTime(verifiedAt)}
+          </dd>
+        </div>
+        <div className="flex flex-col gap-1 px-4 py-3">
+          <dt className="text-xs text-muted-foreground">El MCP la acepta hasta</dt>
+          <dd className="text-sm font-semibold text-foreground tabular-nums">
+            {formatDateTime(validity.expiresAtIso)}
+          </dd>
+        </div>
+        <div className="flex flex-col gap-2 px-4 py-3">
+          <dt className="text-xs text-muted-foreground">Vigencia restante</dt>
+          <dd className="flex flex-col gap-2">
+            <span
+              className={cn(
+                'text-sm font-semibold tabular-nums',
+                isExpired ? 'text-error' : isExpiringSoon ? 'text-warning' : 'text-foreground',
+              )}
+            >
+              {isExpired ? 'Vencida' : formatDaysLeft(validity.daysLeft)}
+            </span>
+            {/* Decorativa: la cifra de arriba ya lo dice en texto. */}
+            <span className="h-1.5 overflow-hidden rounded-full bg-border" aria-hidden>
+              <span
+                className={cn('block h-full rounded-full', meterColor)}
+                style={{ width: `${Math.round(validity.remainingRatio * 100)}%` }}
+              />
+            </span>
+          </dd>
+        </div>
+      </dl>
+    </div>
+  )
 }
 
 interface ReadonlyCredentialPanelProps {
@@ -100,6 +166,8 @@ export function ReadonlyCredentialPanel({ server }: ReadonlyCredentialPanelProps
   const badge = STATE_BADGE[state]
   const hasCredential = state !== 'missing'
   const verifiedAt = server.readonly_verified_at ?? null
+  const validity =
+    state === 'verified' || state === 'stale' ? readonlyValidity(verifiedAt, nowMs) : null
 
   // La sonda corre en «Verificar» y también dentro del aprovisionamiento: los dos 422 se muestran
   // en el mismo Callout. Gana el más reciente que haya fallado.
@@ -111,17 +179,26 @@ export function ReadonlyCredentialPanel({ server }: ReadonlyCredentialPanelProps
   return (
     <Card>
       <CardHeader>
-        <div className="flex flex-wrap items-center gap-2">
-          <CardTitle>Acceso de agentes (MCP)</CardTitle>
-          <Badge tone={badge.tone}>{badge.label}</Badge>
+        <div className="flex items-start gap-3">
+          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <KeyIcon className="h-5 w-5" />
+          </span>
+          <div className="flex min-w-0 flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <CardTitle>Acceso de agentes (MCP)</CardTitle>
+              <Badge tone={badge.tone}>{badge.label}</Badge>
+            </div>
+            <CardDescription>
+              Credencial de solo lectura con la que el servidor MCP lee el catálogo de este motor.
+              Ni el usuario ni la contraseña se vuelven a mostrar.
+            </CardDescription>
+          </div>
         </div>
-        <CardDescription>
-          Credencial de solo lectura con la que el servidor MCP lee el catálogo de este motor. Ni el
-          usuario ni la contraseña se vuelven a mostrar.
-        </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <p className="text-sm text-foreground">{stateExplanation(state, verifiedAt)}</p>
+
+        {validity && verifiedAt && <ValidityReadout verifiedAt={verifiedAt} validity={validity} />}
 
         {probeError?.code === READONLY_PROBE_FAILED && (
           <Callout tone="danger" title="La credencial no es de solo lectura">
@@ -144,7 +221,7 @@ export function ReadonlyCredentialPanel({ server }: ReadonlyCredentialPanelProps
           </Callout>
         )}
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 border-t border-border pt-4">
           {/* Primaria mientras el MCP no puede leer; si ya está verificada, regenerar rota la
               contraseña y no es lo que se quiere por defecto. */}
           <Button
@@ -194,19 +271,20 @@ export function ReadonlyCredentialPanel({ server }: ReadonlyCredentialPanelProps
           // bandera ya está encendida, para que se pueda apagar. El contenido se monta recién al
           // desplegar (mismo patrón que «SQL traducido» en ModelMigrationDetailPanel).
           <details
-            className="rounded-lg border border-border p-3"
+            className="group rounded-lg border border-border"
             open={advancedOpen}
             // El navegador ya abre y cierra el `<details>` al pulsar el `<summary>`; `onToggle`
             // solo copia ese estado para decidir si se monta el contenido.
             onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
           >
-            <summary className="cursor-pointer text-sm font-medium text-foreground">
+            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium text-foreground hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+              <ChevronRightIcon className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none" />
               Opciones avanzadas: servidores antiguos (MariaDB &lt; 11.3 o MySQL 5.7)
             </summary>
             {advancedOpen && (
               <section
                 aria-labelledby={`proc-grant-title-${server.id}`}
-                className="mt-3 flex flex-col gap-3"
+                className="flex flex-col gap-3 border-t border-border px-3 pt-3 pb-3"
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 id={`proc-grant-title-${server.id}`} className="text-sm font-medium">
