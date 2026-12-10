@@ -288,3 +288,14 @@ export function KeyIcon({ className }: IconProps) {
     </Glyph>
   )
 }
+
+/** Cilindro de base de datos: el motor y su conexión. */
+export function DatabaseIcon({ className }: IconProps) {
+  return (
+    <Glyph className={className}>
+      <ellipse cx="10" cy="5" rx="5.6" ry="2.2" />
+      <path d="M4.4 5v10c0 1.2 2.5 2.2 5.6 2.2s5.6-1 5.6-2.2V5" />
+      <path d="M4.4 10c0 1.2 2.5 2.2 5.6 2.2s5.6-1 5.6-2.2" />
+    </Glyph>
+  )
+}

@@ -1,11 +1,8 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
-  Badge,
   Button,
   buttonClassName,
-  Card,
-  CardContent,
   ErrorState,
   FullPageSpinner,
   PageHeader,
@@ -13,10 +10,9 @@ import {
 } from '@/components/ui'
 import { CapabilityHint, useCapabilities, useCapabilityGuard } from '@/features/auth'
 import { CAPABILITIES } from '@/lib/contracts'
-import { formatDateTime } from '@/lib/utils'
 import { useServer } from '../hooks/use-servers'
 import { useTestConnection } from '../hooks/use-server-mutations'
-import { ServerStatusBadge } from '../components/ServerStatusBadge'
+import { ServerOverviewCard } from '../components/ServerOverviewCard'
 import { ServerFormModal } from '../components/ServerFormModal'
 import { DeleteServerDialog } from '../components/DeleteServerDialog'
 import { IntrospectionExplorer } from '../components/IntrospectionExplorer'
@@ -165,33 +161,7 @@ export function ServerDetailPage() {
         </TabButton>
       </div>
 
-      {tab === 'info' && (
-        <Card>
-          <CardContent>
-            <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
-              <Fact label="Estado">
-                <ServerStatusBadge status={server.status} />
-              </Fact>
-              <Fact label="Activo">{server.is_active ? 'Sí' : 'No'}</Fact>
-              <Fact label="Usuario root">{server.root_username}</Fact>
-              <Fact label="Contraseña root">
-                <Badge tone={server.has_root_password ? 'success' : 'warning'}>
-                  {server.has_root_password ? 'Configurada' : 'No configurada'}
-                </Badge>
-              </Fact>
-              <Fact label="Modo TLS">{server.ssl_mode || 'sin TLS'}</Fact>
-              <Fact label="Motor">{server.engine}</Fact>
-              <Fact label="Creado">{formatDateTime(server.created_at)}</Fact>
-              <Fact label="Actualizado">{formatDateTime(server.updated_at)}</Fact>
-              {server.notes && (
-                <div className="sm:col-span-2">
-                  <Fact label="Notas">{server.notes}</Fact>
-                </div>
-              )}
-            </dl>
-          </CardContent>
-        </Card>
-      )}
+      {tab === 'info' && <ServerOverviewCard server={server} />}
       {tab === 'info' && <ReadonlyCredentialPanel server={server} />}
       {tab === 'databases' && (
         <ServerDatabasesPanel server={server} onGoToReconcile={() => setTab('reconcile')} />
@@ -207,17 +177,6 @@ export function ServerDetailPage() {
         onClose={() => setDeleteOpen(false)}
         onDeleted={() => void navigate('/servers', { replace: true })}
       />
-    </div>
-  )
-}
-
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        {label}
-      </dt>
-      <dd className="text-sm text-foreground">{children}</dd>
     </div>
   )
 }
