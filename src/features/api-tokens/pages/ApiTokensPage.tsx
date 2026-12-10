@@ -14,7 +14,13 @@ import {
   PencilIcon,
   Pagination,
 } from '@/components/ui'
-import { ForbiddenState, isAccessForbidden, useCapabilities, useSession } from '@/features/auth'
+import {
+  ForbiddenState,
+  isAccessForbidden,
+  useCapabilities,
+  useCapabilityCatalog,
+  useSession,
+} from '@/features/auth'
 import {
   CAPABILITIES,
   PAGINATION,
@@ -33,6 +39,11 @@ export function ApiTokensPage() {
   const [issued, setIssued] = useState<ApiTokenCreatedOut | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<ApiTokenOut | null>(null)
   const [editTarget, setEditTarget] = useState<ApiTokenOut | null>(null)
+
+  // Se pide el catálogo al entrar y no al abrir el modal: así la lista de permisos ya está cuando
+  // alguien pulsa «Emitir token» o el lápiz, en vez de aparecer segundos después. Se cachea contra
+  // `catalog_version`, así que el modal reutiliza esta misma respuesta sin otro pedido.
+  useCapabilityCatalog()
 
   // El módulo va detrás de `access.admin` (tokens de TODOS) o de `tokens.own` (solo los que emitió
   // la propia persona; la tienen los tres roles). Sin ninguna la pantalla no ofrece emitir ni

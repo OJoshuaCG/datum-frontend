@@ -1,6 +1,7 @@
 import { Fragment, useState, type ReactNode } from 'react'
-import { Button, Callout, IconButton, Input, XIcon } from '@/components/ui'
-import { useCapabilities } from '@/features/auth'
+import { Button, Callout, IconButton, Input, RefreshIcon, Spinner, XIcon } from '@/components/ui'
+import { isAccessForbidden, useCapabilities } from '@/features/auth'
+import { toApiError } from '@/lib/api/errors'
 import { CAPABILITIES, type Capability } from '@/lib/contracts'
 import {
   dataScopesOf,
@@ -74,6 +75,66 @@ export function ScopesPicker({ value, onChange, ceiling, description }: ScopesPi
           ))}
         </ul>
       )}
+
+      {ceiling.offered && (
+        <Callout
+          tone="info"
+          title={
+            ceiling.discovered
+              ? 'Techo de agente informado por el servidor'
+              : 'Permisos disponibles para agentes'
+          }
+        >
+          <p className="mb-2">
+            Estos son los permisos que el servidor admite. Tocá uno para añadirlo:
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {ceiling.offered.map((scope) => (
+              <Button
+                key={scope}
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={value.includes(scope) || !issuerMayOffer(scope)}
+                title={
+                  issuerMayOffer(scope)
+                    ? undefined
+                    : 'Tu rol no tiene este permiso: un token no puede tener más que quien lo emite.'
+                }
+                onClick={() => addScope(scope)}
+              >
+                {scope}
+              </Button>
+            ))}
+          </div>
+          {offeredRowScopes.length > 0 && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              {offeredRowScopes.map((scope, index) => (
+                <Fragment key={scope}>
+                  {index > 0 && ' y '}
+                  <code className="font-mono">{scope}</code>
+                </Fragment>
+              ))}{' '}
+              leen filas de bases de terceros: al añadirlos vas a ver el aviso con sus condiciones.
+            </p>
+          )}
+          {offersDefinitions && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              <code className="font-mono">data.definitions</code> lee el código (cuerpos) de vistas,
+              triggers, eventos y rutinas de bases de terceros, que puede contener secretos: al
+              añadirlo vas a ver el aviso con sus condiciones.
+            </p>
+          )}
+          {offersBlueprintSql && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              <code className="font-mono">data.blueprint_sql</code> lee el SQL de las migraciones de
+              los blueprints de tu proyecto, que puede traer datos semilla: al añadirlo vas a ver el
+              aviso con sus condiciones.
+            </p>
+          )}
+        </Callout>
+      )}
+      <CatalogStatusNotice ceiling={ceiling} />
 
       <div className="flex items-end gap-2">
         <div className="flex-1">
@@ -162,65 +223,59 @@ export function ScopesPicker({ value, onChange, ceiling, description }: ScopesPi
           </ul>
         </Callout>
       )}
-
-      {ceiling.offered && (
-        <Callout
-          tone="info"
-          title={
-            ceiling.discovered
-              ? 'Techo de agente informado por el servidor'
-              : 'Permisos disponibles para agentes'
-          }
-        >
-          <p className="mb-2">
-            Estos son los permisos que el servidor admite. Tocá uno para añadirlo:
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {ceiling.offered.map((scope) => (
-              <Button
-                key={scope}
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={value.includes(scope) || !issuerMayOffer(scope)}
-                title={
-                  issuerMayOffer(scope)
-                    ? undefined
-                    : 'Tu rol no tiene este permiso: un token no puede tener más que quien lo emite.'
-                }
-                onClick={() => addScope(scope)}
-              >
-                {scope}
-              </Button>
-            ))}
-          </div>
-          {offeredRowScopes.length > 0 && (
-            <p className="mt-2 text-xs text-muted-foreground">
-              {offeredRowScopes.map((scope, index) => (
-                <Fragment key={scope}>
-                  {index > 0 && ' y '}
-                  <code className="font-mono">{scope}</code>
-                </Fragment>
-              ))}{' '}
-              leen filas de bases de terceros: al añadirlos vas a ver el aviso con sus condiciones.
-            </p>
-          )}
-          {offersDefinitions && (
-            <p className="mt-2 text-xs text-muted-foreground">
-              <code className="font-mono">data.definitions</code> lee el código (cuerpos) de vistas,
-              triggers, eventos y rutinas de bases de terceros, que puede contener secretos: al
-              añadirlo vas a ver el aviso con sus condiciones.
-            </p>
-          )}
-          {offersBlueprintSql && (
-            <p className="mt-2 text-xs text-muted-foreground">
-              <code className="font-mono">data.blueprint_sql</code> lee el SQL de las migraciones de
-              los blueprints de tu proyecto, que puede traer datos semilla: al añadirlo vas a ver el
-              aviso con sus condiciones.
-            </p>
-          )}
-        </Callout>
-      )}
     </div>
   )
+}
+
+/**
+ * Qué pasa con la lista de permisos cuando todavía no hay techo que ofrecer.
+ *
+ * Antes, un catálogo que tardaba o fallaba dejaba solo el campo libre, sin decir nada: parecía
+ * que la lista no existía y había que adivinar los nombres. Va como `Callout` y no como
+ * `ErrorState` porque vive dentro de un formulario de un modal: el bloque centrado de pantalla
+ * completa empujaría el resto del formulario fuera de la vista. Un 403 no ofrece «Reintentar»
+ * (el mismo pedido da el mismo 403).
+ */
+function CatalogStatusNotice({ ceiling }: { ceiling: AgentScopeCeiling }) {
+  if (ceiling.offered) return null
+
+  if (ceiling.catalogStatus === 'loading') {
+    return (
+      <p className="flex items-center gap-2 text-xs text-muted-foreground">
+        <Spinner className="h-4 w-4" label="Cargando los permisos disponibles" />
+        Cargando los permisos disponibles…
+      </p>
+    )
+  }
+
+  if (ceiling.catalogStatus === 'error') {
+    const isForbidden = isAccessForbidden(ceiling.catalogError)
+    return (
+      <Callout
+        tone="warning"
+        title="No se pudo cargar la lista de permisos disponibles"
+        action={
+          isForbidden ? null : (
+            <Button type="button" variant="outline" size="sm" onClick={ceiling.retryCatalog}>
+              <RefreshIcon />
+              Reintentar
+            </Button>
+          )
+        }
+      >
+        <p>{toApiError(ceiling.catalogError).message}</p>
+        <p>Mientras tanto podés escribir el permiso en el campo de abajo.</p>
+      </Callout>
+    )
+  }
+
+  if (ceiling.catalogStatus === 'unavailable') {
+    return (
+      <p className="text-xs text-muted-foreground">
+        El servidor no publica la lista de permisos: escribí el nombre exacto del permiso.
+      </p>
+    )
+  }
+
+  return null
 }
