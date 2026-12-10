@@ -210,7 +210,13 @@ export const router = createBrowserRouter([
           // Los accesos de una persona, en página propia (antes un modal del listado). Usa el
           // `useBlocker` del data router para avisar de cambios sin guardar al salir.
           { path: 'gateway-users/:userId/accesos', element: <GatewayUserAccessPage /> },
-          { path: 'api-tokens', element: <ApiTokensPage /> },
+          // `agent-tokens` y no `api-tokens`: Traefik puede rutear `PathPrefix(`/api`)` al backend,
+          // que compara texto y atrapa también `/api-tokens`, así que entrar directo o recargar
+          // daba un 404 del backend. Ninguna ruta de la SPA debe empezar con `api`, `mcp` ni
+          // `health` (docs/dokploy.md §3). El redirect conserva los enlaces viejos donde el
+          // request sí llega a la SPA (navegación interna o un proxy ruteado con `/api/`).
+          { path: 'agent-tokens', element: <ApiTokensPage /> },
+          { path: 'api-tokens', element: <Navigate to="/agent-tokens" replace /> },
           { path: 'integration-tokens', element: <IntegrationTokensPage /> },
           // Lectura de la auditoría (v29 §11.3): solo `audit.read` (`security_officer`).
           { path: 'audit-log', element: <AuditLogPage /> },
