@@ -71,9 +71,9 @@ export function MigrationPartialProgressPanel({
       )}
 
       <p className="text-xs text-muted-foreground">
-        Terminá el apply sobre esas bases (la retoma sigue desde donde quedó) o limpiá el
-        checkpoint con un stamp forzado. Mientras haya progreso a medias, el SQL de la versión{' '}
-        {version} no se puede editar por ninguna vía.
+        Terminá el apply sobre esas bases (la retoma sigue desde donde quedó) o limpiá el checkpoint
+        con un stamp forzado. Mientras haya progreso a medias, el SQL de la versión {version} no se
+        puede editar por ninguna vía.
       </p>
     </div>
   )

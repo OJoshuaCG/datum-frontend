@@ -63,11 +63,7 @@ export function MigrationFreezePanel({
         </p>
       </div>
 
-      <BlockingDatabasesList
-        modelId={modelId}
-        rows={blockingDatabases}
-        requestId={requestId}
-      />
+      <BlockingDatabasesList modelId={modelId} rows={blockingDatabases} requestId={requestId} />
 
       {errorText && (
         <p

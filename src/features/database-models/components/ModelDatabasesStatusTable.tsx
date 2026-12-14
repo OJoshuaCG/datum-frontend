@@ -86,102 +86,102 @@ export function ModelDatabasesStatusTable({
   // tarea le agrega un join contra el catálogo de entornos (más re-renders).
   const columns: ColumnDef<ModelDatabaseStatus>[] = useMemo(
     () => [
-    {
-      accessorKey: 'name',
-      header: 'Base de datos',
-      cell: ({ row }) => (
-        <div className="flex items-center gap-2">
-          {/* A la pestaña de migraciones de la ficha, no a la ruta de compatibilidad por id:
+      {
+        accessorKey: 'name',
+        header: 'Base de datos',
+        cell: ({ row }) => (
+          <div className="flex items-center gap-2">
+            {/* A la pestaña de migraciones de la ficha, no a la ruta de compatibilidad por id:
               desde la ficha se llega también a grantees, resumen y el resto de acciones. */}
-          <Link
-            to={serverDatabasePath(row.original.server_id, row.original.name, 'migrations')}
-            className="font-medium text-foreground hover:underline"
-          >
-            {row.original.name}
-          </Link>
-          {/* Inline y no en columna propia, por el mismo criterio que el inventario. */}
-          <EnvironmentBadge
-            state={resolveEnvironmentState(row.original.environment_id, environmentMap)}
-            className="shrink-0"
-          />
-        </div>
-      ),
-    },
-    {
-      accessorKey: 'model_version',
-      header: 'Versión actual',
-      cell: ({ row }) => (
-        <code className="rounded bg-surface-muted px-1.5 py-0.5 text-xs">
-          {row.original.model_version ?? 'ninguna'}
-        </code>
-      ),
-    },
-    {
-      accessorKey: 'pending_count',
-      header: 'Pendientes',
-      cell: ({ row }) => {
-        const { pending_count: pending, pending_versions: versions } = row.original
-        return (
+            <Link
+              to={serverDatabasePath(row.original.server_id, row.original.name, 'migrations')}
+              className="font-medium text-foreground hover:underline"
+            >
+              {row.original.name}
+            </Link>
+            {/* Inline y no en columna propia, por el mismo criterio que el inventario. */}
+            <EnvironmentBadge
+              state={resolveEnvironmentState(row.original.environment_id, environmentMap)}
+              className="shrink-0"
+            />
+          </div>
+        ),
+      },
+      {
+        accessorKey: 'model_version',
+        header: 'Versión actual',
+        cell: ({ row }) => (
+          <code className="rounded bg-surface-muted px-1.5 py-0.5 text-xs">
+            {row.original.model_version ?? 'ninguna'}
+          </code>
+        ),
+      },
+      {
+        accessorKey: 'pending_count',
+        header: 'Pendientes',
+        cell: ({ row }) => {
+          const { pending_count: pending, pending_versions: versions } = row.original
+          return (
+            <span className="flex flex-wrap items-center gap-1.5">
+              <Badge tone={pending > 0 ? 'warning' : 'success'}>
+                {pending > 0 ? `${pending} pendiente(s)` : 'al día'}
+              </Badge>
+              {versions.length > 0 && (
+                <span className="text-xs text-muted-foreground">{versions.join(', ')}</span>
+              )}
+            </span>
+          )
+        },
+      },
+      {
+        id: 'flags',
+        header: 'Estado',
+        enableSorting: false,
+        cell: ({ row }) => (
           <span className="flex flex-wrap items-center gap-1.5">
-            <Badge tone={pending > 0 ? 'warning' : 'success'}>
-              {pending > 0 ? `${pending} pendiente(s)` : 'al día'}
-            </Badge>
-            {versions.length > 0 && (
-              <span className="text-xs text-muted-foreground">{versions.join(', ')}</span>
+            {row.original.has_partial_application && (
+              <Badge
+                tone="error"
+                title="Quedaron sentencias a medias: la versión actual no lo refleja"
+              >
+                aplicación parcial
+              </Badge>
+            )}
+            {row.original.status === 'error' && (
+              <>
+                <Badge tone="error">cuarentena</Badge>
+                <Link
+                  to={recoveryPath({
+                    managedDatabaseId: row.original.id,
+                    serverId: row.original.server_id,
+                    databaseName: row.original.name,
+                  })}
+                  className="text-xs text-primary hover:underline"
+                >
+                  Recuperar →
+                </Link>
+              </>
             )}
           </span>
-        )
+        ),
       },
-    },
-    {
-      id: 'flags',
-      header: 'Estado',
-      enableSorting: false,
-      cell: ({ row }) => (
-        <span className="flex flex-wrap items-center gap-1.5">
-          {row.original.has_partial_application && (
-            <Badge
-              tone="error"
-              title="Quedaron sentencias a medias: la versión actual no lo refleja"
-            >
-              aplicación parcial
-            </Badge>
-          )}
-          {row.original.status === 'error' && (
-            <>
-              <Badge tone="error">cuarentena</Badge>
-              <Link
-                to={recoveryPath({
-                  managedDatabaseId: row.original.id,
-                  serverId: row.original.server_id,
-                  databaseName: row.original.name,
-                })}
-                className="text-xs text-primary hover:underline"
-              >
-                Recuperar →
-              </Link>
-            </>
-          )}
-        </span>
-      ),
-    },
-    ...(onApplyTo
-      ? [
-          {
-            id: 'actions',
-            header: '',
-            enableSorting: false,
-            enableHiding: false,
-            cell: ({ row }: { row: { original: ModelDatabaseStatus } }) => (
-              <div className="flex justify-end">
-                <Button variant="ghost" size="sm" onClick={() => onApplyTo(row.original)}>
-                  Aplicar aquí 🔌
-                </Button>
-              </div>
-            ),
-          } satisfies ColumnDef<ModelDatabaseStatus>,
-        ]
-      : []),
+      ...(onApplyTo
+        ? [
+            {
+              id: 'actions',
+              header: '',
+              enableSorting: false,
+              enableHiding: false,
+              cell: ({ row }: { row: { original: ModelDatabaseStatus } }) => (
+                <div className="flex justify-end">
+                  <Button variant="ghost" size="sm" onClick={() => onApplyTo(row.original)}>
+                    Aplicar aquí 🔌
+                  </Button>
+                </div>
+              ),
+            } satisfies ColumnDef<ModelDatabaseStatus>,
+          ]
+        : []),
     ],
     // `onApplyTo` va en las deps: sin él, un `useMemo` que solo mira `environmentMap` congelaría
     // el handler de la primera render y el botón llamaría a un closure viejo. Si el padre no lo
@@ -244,10 +244,7 @@ export function ModelDatabasesStatusTable({
             adoptable && !declareGuard.allowed && 'declarar su collation en el blueprint',
           ].filter((part): part is string => Boolean(part)),
         )}
-        missing={[
-          ...refreshGuard.missing,
-          ...(adoptable ? declareGuard.missing : []),
-        ]}
+        missing={[...refreshGuard.missing, ...(adoptable ? declareGuard.missing : [])]}
       />
       <DataTable
         data={databases.data ?? []}

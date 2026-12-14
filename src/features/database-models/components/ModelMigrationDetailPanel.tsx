@@ -404,7 +404,6 @@ export function ModelMigrationDetailPanel({
               </div>
             )}
           </details>
-
         </CardContent>
       </Card>
 

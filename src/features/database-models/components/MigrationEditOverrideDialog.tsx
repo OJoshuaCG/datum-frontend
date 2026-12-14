@@ -48,9 +48,7 @@ type Step = 'preview' | 'confirm' | 'result'
 /** ¿Cambió la lista de bloqueantes entre dos previsualizaciones? */
 function blockingChanged(before: BlockingDatabase[], after: BlockingDatabase[]): boolean {
   if (before.length !== after.length) return true
-  return before.some(
-    (row, index) => row.managed_database_id !== after[index]?.managed_database_id,
-  )
+  return before.some((row, index) => row.managed_database_id !== after[index]?.managed_database_id)
 }
 
 /**
@@ -283,9 +281,9 @@ export function MigrationEditOverrideDialog({
               </p>
               <p className="text-sm text-muted-foreground">
                 Guardar el SQL corregido no ejecuta nada en ningún motor. Las {blocking.length}{' '}
-                bases listadas conservan{' '}
-                <strong className="text-foreground">físicamente</strong> el esquema que ya se les
-                aplicó; lo único que cambia es el texto que esta versión declara.
+                bases listadas conservan <strong className="text-foreground">físicamente</strong> el
+                esquema que ya se les aplicó; lo único que cambia es el texto que esta versión
+                declara.
               </p>
               <p className="text-sm text-muted-foreground">
                 A partir de ahora, esta versión describe un SQL que esas bases nunca ejecutaron: la
