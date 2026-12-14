@@ -12,6 +12,8 @@ interface ConfirmDialogProps {
   /** Si se indica, el usuario debe escribir esta palabra exacta para habilitar la acción. */
   confirmWord?: string
   confirmLabel?: string
+  /** Texto del botón que no confirma. Por defecto «Cancelar». */
+  cancelLabel?: string
   tone?: 'danger' | 'primary'
   isLoading?: boolean
   /**
@@ -37,6 +39,7 @@ export function ConfirmDialog({
   description,
   confirmWord,
   confirmLabel = 'Confirmar',
+  cancelLabel = 'Cancelar',
   tone = 'danger',
   isLoading = false,
   confirmDisabled = false,
@@ -58,7 +61,7 @@ export function ConfirmDialog({
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={isLoading}>
-            Cancelar
+            {cancelLabel}
           </Button>
           <Button
             variant={tone === 'danger' ? 'danger' : 'primary'}

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { Controller, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -89,6 +89,8 @@ interface DatabaseModelFormProps {
    * en un toast: un 409 de unicidad se resuelve cambiando un campo concreto, y el toast no dice cuál.
    */
   submitError?: ApiError | null
+  /** Avisa si hay texto o valores distintos de los iniciales (para confirmar antes de salir). */
+  onDirtyChange?: (isDirty: boolean) => void
   onSubmit: (values: DatabaseModelFormValues) => void
   onCancel: () => void
 }
@@ -136,6 +138,7 @@ export function DatabaseModelForm({
   managedDatabaseCount,
   onRenameSlug,
   submitError,
+  onDirtyChange,
   onSubmit,
   onCancel,
 }: DatabaseModelFormProps) {
@@ -143,11 +146,15 @@ export function DatabaseModelForm({
     register,
     handleSubmit,
     control,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm<DatabaseModelFormValues>({
     resolver: zodResolver(schema),
     defaultValues: { ...DEFAULTS, ...defaultValues },
   })
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty)
+  }, [isDirty, onDirtyChange])
 
   // Se clasifica por `public_context.code`, nunca por el status ni por la prosa (v25 §6).
   const slugInUse =

@@ -1,5 +1,12 @@
 import { useState } from 'react'
-import { Modal } from '@/components/ui'
+import { ConfirmDialog, Modal } from '@/components/ui'
+import {
+  LEAVE_LABEL,
+  STAY_LABEL,
+  UNSAVED_CHANGES_DESCRIPTION,
+  UNSAVED_CHANGES_TITLE,
+  UnsavedChangesGuard,
+} from '@/lib/navigation/UnsavedChangesGuard'
 import { toApiError, type ApiError } from '@/lib/api/errors'
 import type { DatabaseModelOut } from '@/lib/contracts'
 import {
@@ -35,6 +42,24 @@ interface DatabaseModelFormModalProps {
 export function DatabaseModelFormModal({ open, onClose, model }: DatabaseModelFormModalProps) {
   const [renaming, setRenaming] = useState(false)
   const [submitError, setSubmitError] = useState<ApiError | null>(null)
+  const [isDirty, setIsDirty] = useState(false)
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false)
+
+  // Solo el alta pide confirmar: en edición lo escrito se puede volver a derivar del blueprint.
+  const hasUnsavedChanges = model === undefined && isDirty
+
+  // Cierra de verdad. El formulario se desmonta al cerrar y no avisa que ya no hay cambios, así
+  // que el estado se limpia acá para que el próximo «Crear» no herede el aviso.
+  const closeNow = () => {
+    setIsDirty(false)
+    setConfirmingDiscard(false)
+    onClose()
+  }
+  // Cancelar, la «✕», Esc y el clic en el fondo pasan por acá: con texto escrito piden confirmar.
+  const requestClose = () => {
+    if (hasUnsavedChanges) setConfirmingDiscard(true)
+    else closeNow()
+  }
 
   const create = useCreateDatabaseModel()
   const update = useUpdateDatabaseModel(model?.id ?? 0)
@@ -50,9 +75,9 @@ export function DatabaseModelFormModal({ open, onClose, model }: DatabaseModelFo
     setSubmitError(null)
     const onError = (error: unknown) => setSubmitError(toApiError(error))
     if (model) {
-      update.mutate(toDatabaseModelUpdate(values), { onSuccess: onClose, onError })
+      update.mutate(toDatabaseModelUpdate(values), { onSuccess: closeNow, onError })
     } else {
-      create.mutate(toDatabaseModelCreate(values), { onSuccess: onClose, onError })
+      create.mutate(toDatabaseModelCreate(values), { onSuccess: closeNow, onError })
     }
   }
 
@@ -60,7 +85,7 @@ export function DatabaseModelFormModal({ open, onClose, model }: DatabaseModelFo
     <>
       <Modal
         open={open}
-        onClose={onClose}
+        onClose={requestClose}
         title={model ? 'Editar blueprint' : 'Crear blueprint'}
         description="Categoría lógica reutilizable de bases de datos. No toca ningún motor."
         size="lg"
@@ -89,10 +114,23 @@ export function DatabaseModelFormModal({ open, onClose, model }: DatabaseModelFo
               : undefined
           }
           isSubmitting={isSubmitting}
+          onDirtyChange={setIsDirty}
           onSubmit={handleSubmit}
-          onCancel={onClose}
+          onCancel={requestClose}
         />
       </Modal>
+
+      <ConfirmDialog
+        open={confirmingDiscard}
+        onClose={() => setConfirmingDiscard(false)}
+        onConfirm={closeNow}
+        title={UNSAVED_CHANGES_TITLE}
+        description={UNSAVED_CHANGES_DESCRIPTION}
+        confirmLabel={LEAVE_LABEL}
+        cancelLabel={STAY_LABEL}
+      />
+      {/* Solo con el modal abierto: cerrado no hay nada que proteger. */}
+      <UnsavedChangesGuard hasUnsavedChanges={open && hasUnsavedChanges} />
 
       {renaming && model && (
         <RenameSlugDialog
@@ -106,7 +144,7 @@ export function DatabaseModelFormModal({ open, onClose, model }: DatabaseModelFo
             // intentaría volver a ponerlo. Llega al CERRAR el paso de resultado del asistente, no
             // con el 200: antes el operador tiene que ver qué pasó con el espejo en cada base.
             setRenaming(false)
-            onClose()
+            closeNow()
           }}
         />
       )}
