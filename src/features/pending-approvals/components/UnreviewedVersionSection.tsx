@@ -40,7 +40,14 @@ export function UnreviewedVersionSection({
  * El SQL de la versión y, si guarda datos, cada SELECT por separado. Sirve tanto al detalle
  * individual como a la revisión dentro del diálogo de lote (donde el SQL ya viene cargado).
  */
-export function UnreviewedVersionContent({ detail }: { detail: UnreviewedVersionDetail }) {
+export function UnreviewedVersionContent({
+  detail,
+  hideDataWarning = false,
+}: {
+  detail: UnreviewedVersionDetail
+  /** El lote ya avisa una sola vez arriba; repetirlo en cada ítem solo tapa el SQL. */
+  hideDataWarning?: boolean
+}) {
   const selectStatements = Object.entries(detail.statements).flatMap(([origin, statements]) =>
     statements
       .filter((statement) => statement.is_select)
@@ -69,7 +76,7 @@ export function UnreviewedVersionContent({ detail }: { detail: UnreviewedVersion
         </p>
       )}
 
-      {detail.captures_selects && (
+      {detail.captures_selects && !hideDataWarning && (
         <Callout tone="warning" title="Esta versión guarda datos de negocio">
           <p>
             Sus consultas SELECT ({detail.select_count}) se ejecutan al aplicar y el resultado se

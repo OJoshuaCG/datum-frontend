@@ -326,6 +326,8 @@ describe('PendingApprovalsPage — pestañas nuevas y lote', () => {
 
     expect(await within(dialog).findByText('Lote aprobado en parte')).toBeInTheDocument()
     expect(within(dialog).getByText('La vista previa venció')).toBeInTheDocument()
+    // El resultado solo trae model_id: el nombre del blueprint sale de la vista previa.
+    expect(within(dialog).getAllByText(/crm-core · /).length).toBeGreaterThan(0)
     await user.click(
       within(dialog).getByRole('button', { name: 'Revisar de nuevo los que fallaron (1)' }),
     )

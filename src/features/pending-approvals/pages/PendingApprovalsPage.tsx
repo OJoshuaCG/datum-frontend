@@ -87,6 +87,14 @@ function SelectCell({ item }: { item: PendingApproval }) {
   )
 }
 
+interface BatchSelection {
+  scope: string
+  ids: ReadonlySet<number>
+  /** Cuántos aprobables había cuando «Seleccionar todo» no pudo marcarlos todos. */
+  limit: { selected: number; total: number } | null
+}
+const EMPTY_SELECTION: BatchSelection = { scope: '', ids: new Set(), limit: null }
+
 const ALL_TYPES = 'all'
 const TYPE_PARAM = 'tipo'
 const PAGE_PARAM = 'page'
@@ -105,11 +113,9 @@ export function PendingApprovalsPage() {
   const [notice, setNotice] = useState<string | null>(null)
   // Selección del lote: `migration_id` marcados en la pestaña visible. Se vacía al cambiar de
   // pestaña o de página (en el mismo manejador, no en un efecto) para no aprobar lo que no se ve.
-  const [selectedIds, setSelectedIds] = useState<ReadonlySet<number>>(() => new Set())
-  // Cuántos aprobables había en la pestaña cuando «Seleccionar todo» no pudo marcarlos todos.
-  const [selectAllLimit, setSelectAllLimit] = useState<{ selected: number; total: number } | null>(
-    null,
-  )
+  // Va atada a la pestaña y página donde se marcó: atrás/adelante del navegador o una URL editada
+  // cambian de vista sin pasar por nuestros manejadores, y esa selección deja de valer sola.
+  const [selection, setSelection] = useState<BatchSelection>(EMPTY_SELECTION)
   const [batchIds, setBatchIds] = useState<readonly number[] | null>(null)
 
   const typeParam = searchParams.get(TYPE_PARAM) ?? ALL_TYPES
@@ -144,34 +150,39 @@ export function PendingApprovalsPage() {
       }),
     [items],
   )
+  const selectionScope = `${activeType}:${page}`
+  const currentSelection = selection.scope === selectionScope ? selection : EMPTY_SELECTION
+  const selectedIds = currentSelection.ids
+  const selectAllLimit = currentSelection.limit
   // Solo cuenta lo que sigue en pantalla: tras recargar, lo aprobado ya no está en la lista.
   const selectedCount = approvableIds.filter((id) => selectedIds.has(id)).length
   const selectionIsFull = selectedCount >= PENDING_BATCH_MAX_ITEMS
   const batchLimitId = useId()
   const totalInTab = list.data?.pagination.total ?? approvableIds.length
 
-  const clearSelection = () => {
-    setSelectedIds(new Set())
-    setSelectAllLimit(null)
-  }
-  const toggleSelected = useCallback((migrationId: number, checked: boolean) => {
-    setSelectAllLimit(null)
-    setSelectedIds((previous) => {
-      const next = new Set(previous)
-      if (checked) next.add(migrationId)
-      else next.delete(migrationId)
-      return next
-    })
-  }, [])
+  const clearSelection = () => setSelection(EMPTY_SELECTION)
+  const toggleSelected = useCallback(
+    (migrationId: number, checked: boolean) => {
+      setSelection((previous) => {
+        const ids = new Set(previous.scope === selectionScope ? previous.ids : [])
+        if (checked) ids.add(migrationId)
+        else ids.delete(migrationId)
+        return { scope: selectionScope, ids, limit: null }
+      })
+    },
+    [selectionScope],
+  )
   const selectAll = () => {
     const firstApprovable = approvableIds.slice(0, PENDING_BATCH_MAX_ITEMS)
-    setSelectedIds(new Set(firstApprovable))
     // El aviso «N de M» sale cuando quedó algo sin marcar: por el tope o porque hay más páginas.
-    setSelectAllLimit(
-      totalInTab > firstApprovable.length
-        ? { selected: firstApprovable.length, total: totalInTab }
-        : null,
-    )
+    setSelection({
+      scope: selectionScope,
+      ids: new Set(firstApprovable),
+      limit:
+        totalInTab > firstApprovable.length
+          ? { selected: firstApprovable.length, total: totalInTab }
+          : null,
+    })
   }
   const openItem = openKey === null ? null : (items.find((item) => item.key === openKey) ?? null)
 

@@ -26,6 +26,7 @@ import {
   type BatchPreviewItem,
   type PendingBatchApproveItemInput,
   type PendingBatchResult,
+  type PendingBatchResultItem,
 } from '@/lib/contracts'
 import { formatUtcDateTime } from '@/lib/utils/format'
 import { useApprovePendingBatch, useBatchPreview } from '../hooks/use-pending-approvals'
@@ -112,6 +113,11 @@ export function PendingBatchDialog({ type, migrationIds, onClose }: PendingBatch
     })
   }, [preview.data, isDestructive])
 
+  const modelNameById = new Map<number, string>(
+    (preview.data?.items ?? []).flatMap((item) =>
+      item.model_name ? [[item.migration_id, item.model_name] as [number, string]] : [],
+    ),
+  )
   const approvableIds = new Set(approvable.map((entry) => entry.item.migration_id))
   const totalSelects = approvable.reduce((sum, entry) => sum + entry.selectCount, 0)
   const approvableCount = approvable.length
@@ -199,7 +205,12 @@ export function PendingBatchDialog({ type, migrationIds, onClose }: PendingBatch
     >
       <div className="flex flex-col gap-4">
         {result ? (
-          <BatchResult result={result} headingRef={resultHeadingRef} proofExpired={proofExpired} />
+          <BatchResult
+            result={result}
+            headingRef={resultHeadingRef}
+            proofExpired={proofExpired}
+            modelNameById={modelNameById}
+          />
         ) : preview.isFetching ? (
           <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
             <Spinner className="h-4 w-4" label="Preparando la vista previa" /> Preparando la vista
@@ -371,7 +382,7 @@ function PreviewDetail({
   }
   const parsed = unreviewedVersionDetailSchema.safeParse(item.detail)
   if (!parsed.success) return null
-  return <UnreviewedVersionContent detail={parsed.data} />
+  return <UnreviewedVersionContent detail={parsed.data} hideDataWarning />
 }
 
 /** Resultado parcial: lo aprobado, lo que ya estaba hecho y lo que falló con su motivo. */
@@ -379,11 +390,17 @@ function BatchResult({
   result,
   headingRef,
   proofExpired,
+  modelNameById,
 }: {
   result: PendingBatchResult
   headingRef: React.RefObject<HTMLHeadingElement | null>
   proofExpired: boolean
+  /** El resultado solo trae `model_id`; el nombre sale de la vista previa, por `migration_id`. */
+  modelNameById: ReadonlyMap<number, string>
 }) {
+  // Un lote puede mezclar blueprints con la misma versión («V3»): sin el nombre no se distingue.
+  const labelOf = (entry: PendingBatchResultItem) =>
+    versionLabel({ ...entry, model_name: modelNameById.get(entry.migration_id) })
   const failed = result.results.filter((entry) => entry.status === BATCH_RESULT_FAILED)
   const alreadyDone = result.results.filter((entry) => entry.status === BATCH_RESULT_ALREADY_DONE)
   const approved = result.results.filter((entry) => entry.status === BATCH_RESULT_APPROVED)
@@ -421,7 +438,7 @@ function BatchResult({
           <ul className="flex flex-col gap-1.5 text-sm">
             {failed.map((entry) => (
               <li key={entry.migration_id} className="rounded-card border border-error/40 p-2">
-                <span className="font-medium text-foreground">{versionLabel(entry)}</span>
+                <span className="font-medium text-foreground">{labelOf(entry)}</span>
                 <span className="block text-xs text-muted-foreground">
                   {entry.error
                     ? batchItemErrorMessage(entry.error.code, entry.error.message)
@@ -435,12 +452,12 @@ function BatchResult({
 
       {approved.length > 0 && (
         <p className="text-xs text-muted-foreground">
-          Aprobados: {approved.map((entry) => versionLabel(entry)).join(', ')}.
+          Aprobados: {approved.map((entry) => labelOf(entry)).join(', ')}.
         </p>
       )}
       {alreadyDone.length > 0 && (
         <p className="text-xs text-muted-foreground">
-          Ya estaban hechos: {alreadyDone.map((entry) => versionLabel(entry)).join(', ')}.
+          Ya estaban hechos: {alreadyDone.map((entry) => labelOf(entry)).join(', ')}.
         </p>
       )}
     </div>
