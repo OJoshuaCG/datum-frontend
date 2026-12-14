@@ -4,13 +4,18 @@ import { toApiError } from '@/lib/api/errors'
 import { useToast } from '@/lib/toast/use-toast'
 import { notifyMutationError, useSession } from '@/features/auth'
 import {
+  type PendingBatchResult,
   DATA_ACCESS_ALREADY_RESOLVED_CODE,
   PENDING_DUPLICATE_CODE,
   PENDING_SQL_CHANGED_CODE,
+  REVIEW_CHECKSUM_CHANGED_CODE,
 } from '@/lib/contracts'
 import {
+  approvePendingBatch,
   decidePending,
   getDestructiveMigrationDetail,
+  getUnreviewedVersionDetail,
+  previewPendingBatch,
   getPendingApprovalCount,
   listPendingApprovals,
   type PendingDecision,
@@ -68,6 +73,67 @@ export function useDestructiveMigrationDetail(migrationId: number | null) {
   })
 }
 
+/** El SQL, las sentencias y la huella de una versión sin revisar (baseline o captura). */
+export function useUnreviewedVersionDetail(migrationId: number | null) {
+  return useQuery({
+    queryKey: queryKeys.pendingApprovals.unreviewedDetail(migrationId ?? 0),
+    queryFn: ({ signal }) => getUnreviewedVersionDetail(migrationId ?? 0, signal),
+    enabled: migrationId !== null,
+    // Lo que se aprueba es el checksum de este detalle: nunca se sirve uno viejo.
+    staleTime: 0,
+    retry: false,
+  })
+}
+
+/**
+ * Vista previa del lote: trae el SQL de cada ítem y las pruebas para aprobar. Es una lectura, pero
+ * emite pruebas de 15 min ligadas a la huella: por eso no se cachea ni se reintenta sola, y repetirla
+ * (`refetch`) es la salida cuando la prueba venció.
+ */
+export function useBatchPreview(type: string, migrationIds: readonly number[], enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.pendingApprovals.batchPreview(type, migrationIds),
+    queryFn: ({ signal }) => previewPendingBatch(type, [...migrationIds], signal),
+    // Apagada al llegar el resultado: invalidar la bandeja tras aprobar no debe pedir pruebas nuevas.
+    enabled,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+}
+
+/**
+ * Aprobar el lote. El resultado es parcial (200 aunque algún ítem falle), así que la lista se
+ * recarga siempre: lo aprobado sale de la pestaña y lo que falló sigue ahí.
+ */
+export function useApprovePendingBatch(onResult: (result: PendingBatchResult) => void) {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  return useMutation({
+    mutationFn: approvePendingBatch,
+    retry: false,
+    onSuccess: (result) => {
+      // La vista previa del lote queda fuera: refrescarla emitiría pruebas nuevas por nada y, con
+      // lo aprobado ya como «ya hecho», pisaría lo que el diálogo está mostrando.
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.pendingApprovals.all,
+        predicate: (query) => query.queryKey[1] !== 'batch-preview',
+      })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.databaseModels.all })
+      onResult(result)
+    },
+    onError: (error) => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.pendingApprovals.all,
+        predicate: (query) => query.queryKey[1] !== 'batch-preview',
+      })
+      notifyMutationError(toast, error, 'No se pudo aprobar el lote', toApiError(error).message)
+    },
+  })
+}
+
 /** Resultado de decidir, para que la pantalla elija el aviso sin mirar el error crudo. */
 export type DecisionOutcome = 'done' | 'sql_changed' | 'already_resolved' | 'failed'
 
@@ -106,6 +172,12 @@ export function useDecidePending({ onOutcome }: DecideCallbacks) {
           queryKey: queryKeys.managedDatabases.dataCredential(decision.managedDatabaseId),
         })
         break
+      case 'baseline_review':
+      case 'capture_review':
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.databaseModels.migrations(decision.modelId),
+        })
+        break
       case 'destructive_migration':
         void queryClient.invalidateQueries({
           queryKey: queryKeys.destructiveApprovals.byModel(decision.modelId),
@@ -127,10 +199,18 @@ export function useDecidePending({ onOutcome }: DecideCallbacks) {
     },
     onError: (error, decision) => {
       const apiError = toApiError(error)
-      if (apiError.code === PENDING_SQL_CHANGED_CODE) {
+      if (
+        apiError.code === PENDING_SQL_CHANGED_CODE ||
+        apiError.code === REVIEW_CHECKSUM_CHANGED_CODE
+      ) {
         if (decision.type === 'destructive_migration') {
           void queryClient.invalidateQueries({
             queryKey: queryKeys.pendingApprovals.destructiveDetail(decision.migrationId),
+          })
+        }
+        if (decision.type === 'baseline_review' || decision.type === 'capture_review') {
+          void queryClient.invalidateQueries({
+            queryKey: queryKeys.pendingApprovals.unreviewedDetail(decision.migrationId),
           })
         }
         void queryClient.invalidateQueries({ queryKey: queryKeys.pendingApprovals.all })

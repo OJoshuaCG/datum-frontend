@@ -9,6 +9,7 @@ import {
   PENDING_APPROVAL_TYPES,
   type DestructiveMigrationDetail,
   type PendingApproval,
+  type UnreviewedVersionDetail,
 } from '@/lib/contracts'
 import type { PendingDecision } from '../api/pending-approvals.api'
 import { useDecidePending, type DecisionOutcome } from '../hooks/use-pending-approvals'
@@ -21,6 +22,8 @@ interface PendingDecisionDialogProps {
   kind: DecisionKind
   /** Detalle leído de una migración destructiva: de ahí salen el SQL firmado y el nombre a repetir. */
   destructiveDetail?: DestructiveMigrationDetail
+  /** Detalle leído de una versión sin revisar: de ahí salen el checksum firmado y el nombre a repetir. */
+  reviewDetail?: UnreviewedVersionDetail
   onClose: () => void
   onOutcome: (outcome: DecisionOutcome) => void
 }
@@ -35,6 +38,7 @@ function buildDecision(
   kind: DecisionKind,
   reason: string,
   destructiveDetail: DestructiveMigrationDetail | undefined,
+  reviewDetail: UnreviewedVersionDetail | undefined,
 ): PendingDecision | null {
   // Solo dígitos y mayor que 0: `Number('')` es 0 y armaría un pedido a `/…/0/approve`.
   const rawId = item.key.split(':')[1] ?? ''
@@ -63,6 +67,18 @@ function buildDecision(
         expectedSqlHash: destructiveDetail.sql_hash,
         reason,
       }
+    case PENDING_APPROVAL_TYPES.baselineReview:
+    case PENDING_APPROVAL_TYPES.captureReview:
+      // Solo se aprueba (no hay rechazo) y atado al checksum del SQL que se vio.
+      if (kind !== 'approve' || !reviewDetail) return null
+      return {
+        kind,
+        type: item.type,
+        migrationId: reviewDetail.migration_id,
+        modelId: reviewDetail.model_id,
+        version: reviewDetail.version,
+        expectedChecksum: reviewDetail.checksum,
+      }
     default:
       return null
   }
@@ -78,6 +94,7 @@ export function PendingDecisionDialog({
   item,
   kind,
   destructiveDetail,
+  reviewDetail,
   onClose,
   onOutcome,
 }: PendingDecisionDialogProps) {
@@ -87,7 +104,14 @@ export function PendingDecisionDialog({
 
   const isDestructive = item.type === PENDING_APPROVAL_TYPES.destructiveMigration
   // Un nombre vacío no se puede «repetir»: sin nombre no hay confirmación reforzada posible.
-  const confirmWord = isDestructive ? destructiveDetail?.model_name?.trim() || null : null
+  // Las capturas de SELECT también piden confirmación reforzada (`reinforced_confirmation`).
+  const isCaptureReview = item.type === PENDING_APPROVAL_TYPES.captureReview
+  const needsReinforcedConfirmation = isDestructive || isCaptureReview
+  const confirmWord = isDestructive
+    ? destructiveDetail?.model_name?.trim() || null
+    : isCaptureReview
+      ? reviewDetail?.model_name?.trim() || null
+      : null
   const trimmedReason = reason.trim()
   const reasonIsRequired = isDestructive
   const reasonIsValid = reasonIsRequired
@@ -95,8 +119,8 @@ export function PendingDecisionDialog({
       trimmedReason.length <= APPROVAL_REASON_MAX_LENGTH
     : trimmedReason.length <= APPROVAL_REASON_MAX_LENGTH
   const reinforcedConfirmationMet =
-    confirmWord === null ? !isDestructive : typedName === confirmWord
-  const decision = buildDecision(item, kind, trimmedReason, destructiveDetail)
+    confirmWord === null ? !needsReinforcedConfirmation : typedName === confirmWord
+  const decision = buildDecision(item, kind, trimmedReason, destructiveDetail, reviewDetail)
   const canSubmit =
     decision !== null && reasonIsValid && reinforcedConfirmationMet && !decide.isPending
 
@@ -112,8 +136,11 @@ export function PendingDecisionDialog({
   const reasonHint = reasonIsRequired
     ? `Entre ${APPROVAL_REASON_MIN_LENGTH} y ${APPROVAL_REASON_MAX_LENGTH} caracteres. Queda en la auditoría.`
     : 'Opcional. Queda en la auditoría.'
-  // Los tipos que no reciben motivo en su endpoint (acceso a datos) no muestran el campo.
-  const acceptsReason = item.type !== PENDING_APPROVAL_TYPES.dataAccess
+  // Los tipos que no reciben motivo en su endpoint (acceso a datos y revisiones) no muestran el campo.
+  const acceptsReason =
+    item.type !== PENDING_APPROVAL_TYPES.dataAccess &&
+    item.type !== PENDING_APPROVAL_TYPES.baselineReview &&
+    item.type !== PENDING_APPROVAL_TYPES.captureReview
 
   return (
     <Modal
@@ -145,6 +172,15 @@ export function PendingDecisionDialog({
               Aprobar permite ejecutar este SQL —que puede borrar datos o estructura— en las bases
               protegidas del blueprint. Aprobás exactamente el SQL que viste: si cambia, no se
               aprueba nada.
+            </p>
+          </Callout>
+        )}
+
+        {isCaptureReview && (
+          <Callout tone="warning" title="Esto autoriza guardar datos de negocio">
+            <p>
+              Aprobar permite que la versión ejecute sus SELECT y guarde cifrado el resultado.
+              Aprobás exactamente las consultas que viste: si cambian, no se aprueba nada.
             </p>
           </Callout>
         )}

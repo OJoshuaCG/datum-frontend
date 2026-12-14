@@ -1,6 +1,13 @@
-import { fetchData, fetchPage } from '@/lib/api/client'
+import { fetchData, fetchPage, mutateData } from '@/lib/api/client'
 import {
+  batchPreviewSchema,
   destructiveMigrationDetailSchema,
+  pendingBatchResultSchema,
+  unreviewedVersionDetailSchema,
+  type BatchPreview,
+  type PendingBatchApproveItemInput,
+  type PendingBatchResult,
+  type UnreviewedVersionDetail,
   pendingApprovalCountSchema,
   pendingApprovalSchema,
   type DestructiveMigrationDetail,
@@ -22,6 +29,7 @@ import {
   approveDataAccess,
   rejectDataAccess,
 } from '@/features/managed-databases/api/managed-databases.api'
+import { updateModelMigration } from '@/features/database-models/api/model-migrations.api'
 import { approveDestructiveForBlueprint } from '@/features/destructive-approvals/api/destructive-approvals.api'
 
 const BASE = '/pending-approvals'
@@ -54,6 +62,54 @@ export function getDestructiveMigrationDetail(
   )
 }
 
+/** `GET /pending-approvals/unreviewed-versions/{id}` — el SQL, las sentencias y la huella. */
+export function getUnreviewedVersionDetail(
+  migrationId: number,
+  signal?: AbortSignal,
+): Promise<UnreviewedVersionDetail> {
+  return fetchData(`${BASE}/unreviewed-versions/${migrationId}`, unreviewedVersionDetailSchema, {
+    signal,
+  })
+}
+
+/**
+ * `POST /pending-approvals/batch/preview` — solo lectura: devuelve por ítem el SQL, la huella y la
+ * prueba (15 min) que `batch/approve` exige. Sin pedir esto no se puede aprobar un lote.
+ */
+export function previewPendingBatch(
+  type: string,
+  migrationIds: number[],
+  signal?: AbortSignal,
+): Promise<BatchPreview> {
+  return mutateData('POST', `${BASE}/batch/preview`, batchPreviewSchema, {
+    body: { type, migration_ids: migrationIds },
+    signal,
+  })
+}
+
+/**
+ * `POST /pending-approvals/batch/approve` — resultado PARCIAL con 200: hay que mirar
+ * `failed_count`. Un tipo destructivo pide step-up (lo atiende la capa de peticiones).
+ */
+export function approvePendingBatch(input: {
+  type: string
+  reason: string
+  items: PendingBatchApproveItemInput[]
+}): Promise<PendingBatchResult> {
+  return mutateData('POST', `${BASE}/batch/approve`, pendingBatchResultSchema, {
+    body: {
+      type: input.type,
+      // Opcional salvo en destructivas: vacío se omite en vez de mandar una cadena en blanco.
+      ...(input.reason ? { reason: input.reason } : {}),
+      items: input.items.map((item) => ({
+        migration_id: item.migrationId,
+        expected_hash: item.expectedHash,
+        review_proof: item.reviewProof,
+      })),
+    },
+  })
+}
+
 /** Lo que hace falta para decidir un pendiente, ya resuelto por el hook. */
 export type PendingDecision =
   | {
@@ -75,6 +131,15 @@ export type PendingDecision =
       /** La huella que la persona vio en el detalle: ata la aprobación a ese SQL exacto. */
       expectedSqlHash: string
       reason: string
+    }
+  | {
+      kind: 'approve'
+      type: 'baseline_review' | 'capture_review'
+      migrationId: number
+      modelId: number
+      version: string
+      /** La huella (checksum) del SQL que la persona vio: ata la aprobación a ese SQL exacto. */
+      expectedChecksum: string
     }
 
 /**
@@ -102,6 +167,13 @@ export async function decidePending(decision: PendingDecision): Promise<void> {
       await (decision.kind === 'approve' ? approveDataAccess : rejectDataAccess)(
         decision.managedDatabaseId,
       )
+      return
+    case 'baseline_review':
+    case 'capture_review':
+      await updateModelMigration(decision.modelId, decision.version, {
+        reviewed: true,
+        expected_checksum: decision.expectedChecksum,
+      })
       return
     case 'destructive_migration':
       await approveDestructiveForBlueprint(decision.modelId, decision.version, {

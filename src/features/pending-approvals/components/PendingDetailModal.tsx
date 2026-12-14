@@ -4,30 +4,31 @@ import {
   PENDING_APPROVAL_TYPES,
   type DestructiveMigrationDetail,
   type PendingApproval,
+  type UnreviewedVersionDetail,
 } from '@/lib/contracts'
 import { formatUtcDateTime } from '@/lib/utils/format'
-import { useDestructiveMigrationDetail } from '../hooks/use-pending-approvals'
+import {
+  useDestructiveMigrationDetail,
+  useUnreviewedVersionDetail,
+} from '../hooks/use-pending-approvals'
 import type { DecisionOutcome } from '../hooks/use-pending-approvals'
 import {
   ALREADY_RESOLVED_NOTICE,
   DATA_ACCESS_ALREADY_RESOLVED_NOTICE,
+  REVIEW_CHANGED_NOTICE,
   SQL_CHANGED_NOTICE,
   blockedReasonMessage,
   pendingTypeLabel,
 } from '../messages'
 import { DestructiveMigrationSection } from './DestructiveMigrationSection'
 import { PendingDecisionDialog, type DecisionKind } from './PendingDecisionDialog'
+import { UnreviewedVersionSection } from './UnreviewedVersionSection'
+import { migrationIdOf } from '../pending-item'
 
 interface PendingDetailModalProps {
   item: PendingApproval
   /** Con un aviso cuando se cierra por una causa que la lista debe contar (otra persona decidió). */
   onClose: (notice?: string) => void
-}
-
-/** `migration_id` de una destructiva: viene en el `detail` de la lista. */
-function migrationIdOf(item: PendingApproval): number | null {
-  const raw = item.detail.migration_id
-  return typeof raw === 'number' && Number.isInteger(raw) ? raw : null
 }
 
 /**
@@ -44,19 +45,37 @@ export function PendingDetailModal({ item, onClose }: PendingDetailModalProps) {
   const [pendingDecision, setPendingDecision] = useState<{
     kind: DecisionKind
     detailSeen: DestructiveMigrationDetail | undefined
+    reviewSeen: UnreviewedVersionDetail | undefined
   } | null>(null)
   const [sqlChanged, setSqlChanged] = useState(false)
+  // Distingue el aviso del SQL destructivo del de una revisión (mismo hecho, otra huella).
+  const [reviewChanged, setReviewChanged] = useState(false)
   const blockedId = useId()
 
   const isDestructive = item.type === PENDING_APPROVAL_TYPES.destructiveMigration
   const detailQuery = useDestructiveMigrationDetail(isDestructive ? migrationIdOf(item) : null)
   const destructiveDetail = detailQuery.data
 
-  // Las destructivas deciden con el detalle (acciones y permiso del momento de abrirlo).
-  const actions = isDestructive ? destructiveDetail?.actions : item.actions
-  const canDecide = isDestructive ? (destructiveDetail?.can_decide ?? false) : item.can_decide
-  const blockedReason = isDestructive ? destructiveDetail?.blocked_reason : item.blocked_reason
-  const detailPending = isDestructive && destructiveDetail === undefined
+  const isReview =
+    item.type === PENDING_APPROVAL_TYPES.baselineReview ||
+    item.type === PENDING_APPROVAL_TYPES.captureReview
+  const reviewQuery = useUnreviewedVersionDetail(isReview ? migrationIdOf(item) : null)
+  const reviewDetail = reviewQuery.data
+
+  // Las destructivas y las revisiones deciden con el detalle (acciones y permiso del momento de
+  // abrirlo): el ítem de la lista trae `actions` en null.
+  const decidesFromDetail = isDestructive || isReview
+  const detailActions = isDestructive ? destructiveDetail?.actions : reviewDetail?.actions
+  const actions = decidesFromDetail ? detailActions : item.actions
+  const detailCanDecide = isDestructive ? destructiveDetail?.can_decide : reviewDetail?.can_decide
+  const canDecide = decidesFromDetail ? (detailCanDecide ?? false) : item.can_decide
+  const blockedReason = isDestructive
+    ? destructiveDetail?.blocked_reason
+    : isReview
+      ? reviewDetail?.blocked_reason
+      : item.blocked_reason
+  const detailPending =
+    (isDestructive && destructiveDetail === undefined) || (isReview && reviewDetail === undefined)
   const canApprove = canDecide && Boolean(actions?.approve)
   const isDataAccess = item.type === PENDING_APPROVAL_TYPES.dataAccess
   const canReject = canDecide && Boolean(actions?.reject)
@@ -66,6 +85,7 @@ export function PendingDetailModal({ item, onClose }: PendingDetailModalProps) {
     else if (outcome === 'already_resolved')
       onClose(isDataAccess ? DATA_ACCESS_ALREADY_RESOLVED_NOTICE : ALREADY_RESOLVED_NOTICE)
     else if (outcome === 'sql_changed') {
+      setReviewChanged(isReview)
       // El detalle se recarga solo (la mutación lo invalidó); hay que leerlo de nuevo antes de aprobar.
       setSqlChanged(true)
       setPendingDecision(null)
@@ -90,7 +110,11 @@ export function PendingDetailModal({ item, onClose }: PendingDetailModalProps) {
               <Button
                 variant="danger-soft"
                 onClick={() =>
-                  setPendingDecision({ kind: 'reject', detailSeen: destructiveDetail })
+                  setPendingDecision({
+                    kind: 'reject',
+                    detailSeen: destructiveDetail,
+                    reviewSeen: reviewDetail,
+                  })
                 }
               >
                 Rechazar
@@ -100,7 +124,11 @@ export function PendingDetailModal({ item, onClose }: PendingDetailModalProps) {
               <Button
                 variant={isDestructive ? 'danger-soft' : 'primary'}
                 onClick={() =>
-                  setPendingDecision({ kind: 'approve', detailSeen: destructiveDetail })
+                  setPendingDecision({
+                    kind: 'approve',
+                    detailSeen: destructiveDetail,
+                    reviewSeen: reviewDetail,
+                  })
                 }
               >
                 Aprobar
@@ -112,7 +140,7 @@ export function PendingDetailModal({ item, onClose }: PendingDetailModalProps) {
         <div className="flex flex-col gap-4">
           {sqlChanged && (
             <Callout tone="warning" title="El SQL cambió">
-              <p>{SQL_CHANGED_NOTICE}</p>
+              <p>{reviewChanged ? REVIEW_CHANGED_NOTICE : SQL_CHANGED_NOTICE}</p>
             </Callout>
           )}
 
@@ -150,6 +178,15 @@ export function PendingDetailModal({ item, onClose }: PendingDetailModalProps) {
             />
           )}
 
+          {isReview && (
+            <UnreviewedVersionSection
+              detail={reviewDetail}
+              isLoading={reviewQuery.isLoading}
+              error={reviewQuery.error}
+              onRetry={() => void reviewQuery.refetch()}
+            />
+          )}
+
           {!canDecide && !detailPending && (
             <Callout tone="info" title="No podés decidir este pendiente" id={blockedId}>
               <p>{blockedReasonMessage(blockedReason)}</p>
@@ -163,6 +200,7 @@ export function PendingDetailModal({ item, onClose }: PendingDetailModalProps) {
           item={item}
           kind={pendingDecision.kind}
           destructiveDetail={pendingDecision.detailSeen}
+          reviewDetail={pendingDecision.reviewSeen}
           onClose={() => setPendingDecision(null)}
           onOutcome={handleOutcome}
         />

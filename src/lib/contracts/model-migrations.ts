@@ -250,6 +250,15 @@ export const modelMigrationPatchSchema = z.object({
   up_sql_postgresql: z.string().max(SQL_MAX).nullable().optional(),
   reviewed: z.boolean().optional(),
   /**
+   * Huella (checksum, 64 hex) del SQL que la persona revisó. Con `reviewed: true` ata la aprobación
+   * a ESE SQL: si cambió, 409 `migration.review_checksum_changed` y no se aprueba nada. Sin el campo
+   * el PATCH se comporta como siempre.
+   */
+  expected_checksum: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+  /**
    * Activa/desactiva la captura de SELECT para esta versión (api-reference-v9 §3.1). ⚠️ El
    * reset automático de `reviewed` a `false` PISA lo que se envíe en el mismo PATCH: si además
    * se manda `reviewed: true` en la misma llamada, gana el reset (§2.3/§3.1).

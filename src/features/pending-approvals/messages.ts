@@ -1,5 +1,10 @@
 import { toApiError } from '@/lib/api/errors'
-import { SELF_APPROVAL_FORBIDDEN_CODE, PENDING_APPROVAL_TYPES } from '@/lib/contracts'
+import {
+  SELF_APPROVAL_FORBIDDEN_CODE,
+  PENDING_APPROVAL_TYPES,
+  PENDING_BATCH_PROOF_EXPIRED_CODE,
+  REVIEW_CHECKSUM_CHANGED_CODE,
+} from '@/lib/contracts'
 import { destructiveApprovalMessage } from '@/features/destructive-approvals/messages'
 
 /** Ruta de la bandeja. Una sola fuente para el menú, el router y los enlaces. */
@@ -14,6 +19,8 @@ const TYPE_LABELS: Record<string, string> = {
   [PENDING_APPROVAL_TYPES.accessElevation]: 'Elevación de acceso',
   [PENDING_APPROVAL_TYPES.capabilityGrant]: 'Capacidad puntual',
   [PENDING_APPROVAL_TYPES.dataAccess]: 'Acceso a datos',
+  [PENDING_APPROVAL_TYPES.baselineReview]: 'Baseline sin revisar',
+  [PENDING_APPROVAL_TYPES.captureReview]: 'Captura de SELECT sin revisar',
 }
 
 export function pendingTypeLabel(type: string): string {
@@ -28,6 +35,10 @@ const APPROVE_EFFECTS: Record<string, string> = {
     'Aplica la elevación: la persona recibe el acceso pedido.',
   [PENDING_APPROVAL_TYPES.capabilityGrant]: 'Activa la capacidad puntual para esa persona.',
   [PENDING_APPROVAL_TYPES.dataAccess]: 'Abre la lectura de datos de esa base.',
+  [PENDING_APPROVAL_TYPES.baselineReview]:
+    'Da por revisado el DDL capturado del motor: la versión podrá aplicarse y promoverse a un canal.',
+  [PENDING_APPROVAL_TYPES.captureReview]:
+    'Autoriza que esta versión ejecute sus SELECT y guarde cifrados los datos que devuelven.',
 }
 
 const REJECT_EFFECTS: Record<string, string> = {
@@ -37,6 +48,18 @@ const REJECT_EFFECTS: Record<string, string> = {
     'La solicitud se cierra sin activar nada y no se puede reabrir.',
   [PENDING_APPROVAL_TYPES.dataAccess]:
     'El pedido se cancela y la lectura de datos sigue cerrada. Hay que volver a pedirla.',
+}
+
+/** Texto de lo que bloquea cada versión sin revisar, a partir de los códigos del backend. */
+const BLOCK_LABELS: Record<string, string> = {
+  apply: 'aplicar',
+  rollback: 'revertir',
+  stamp: 'sellar',
+  release_channel: 'promover a un canal',
+}
+
+export function blocksSummary(blocks: readonly string[]): string {
+  return blocks.map((block) => BLOCK_LABELS[block] ?? block).join(', ')
 }
 
 export function approveEffect(type: string): string {
@@ -86,4 +109,55 @@ export const ALREADY_RESOLVED_NOTICE =
  */
 export function isPendingForbidden(error: unknown): boolean {
   return error !== null && error !== undefined && toApiError(error).status === 403
+}
+
+/** Aviso de que la huella de la revisión ya no coincide: el SQL se editó mientras se revisaba. */
+export const REVIEW_CHANGED_NOTICE =
+  'El SQL cambió mientras lo revisabas. Ya cargamos la versión nueva: leela y aprobala de nuevo si corresponde. No se aprobó nada.'
+
+// ── Aprobación en lote ──────────────────────────────────────────────────────────────────────
+
+/** Qué hace «Aprobar» sobre un lote de cada tipo, para el encabezado del diálogo. */
+const BATCH_EFFECTS: Record<string, string> = {
+  [PENDING_APPROVAL_TYPES.destructiveMigration]:
+    'Habilita ejecutar cada SQL destructivo en las bases protegidas de su blueprint.',
+  [PENDING_APPROVAL_TYPES.baselineReview]:
+    'Da por revisado el DDL de cada baseline: podrán aplicarse y promoverse a un canal.',
+  [PENDING_APPROVAL_TYPES.captureReview]:
+    'Autoriza que cada versión ejecute sus SELECT y guarde cifrados los datos que devuelven.',
+}
+
+export function batchEffect(type: string): string {
+  return BATCH_EFFECTS[type] ?? 'Aprueba los pendientes seleccionados.'
+}
+
+/** Por qué un ítem de la vista previa quedó bloqueado, desde su `blocked_code`. */
+export function batchBlockedMessage(code: string | null | undefined): string {
+  switch (code) {
+    case SELF_APPROVAL_FORBIDDEN_CODE:
+      return 'Escribiste o editaste esta versión: la tiene que aprobar otra persona.'
+    case 'access.forbidden':
+      return 'No tenés permiso para aprobar esta versión.'
+    case 'pending_batch.item_not_found':
+      return 'Ya no existe o dejó de estar pendiente.'
+    case 'pending_batch.type_mismatch':
+      return 'Cambió de tipo desde que la seleccionaste.'
+    default:
+      return 'No se puede aprobar ahora.'
+  }
+}
+
+/** Mensaje de un ítem que falló al aprobar el lote; el del backend es seguro de mostrar. */
+export function batchItemErrorMessage(code: string, backendMessage: string): string {
+  if (code === REVIEW_CHECKSUM_CHANGED_CODE) {
+    return 'El SQL cambió después de la vista previa: no se aprobó. Revisalo de nuevo.'
+  }
+  if (code === PENDING_BATCH_PROOF_EXPIRED_CODE) {
+    return 'La vista previa venció (15 min): repetila y revisá otra vez.'
+  }
+  return backendMessage
+}
+
+export function pluralItems(count: number): string {
+  return count === 1 ? '1 pendiente' : `${count} pendientes`
 }

@@ -334,6 +334,11 @@ export const queryKeys = {
     count: () => ['pending-approvals', 'count'] as const,
     destructiveDetail: (migrationId: number) =>
       ['pending-approvals', 'destructive-detail', migrationId] as const,
+    unreviewedDetail: (migrationId: number) =>
+      ['pending-approvals', 'unreviewed-detail', migrationId] as const,
+    /** La vista previa de un lote: depende del tipo y de los ids, y no se reutiliza (staleTime 0). */
+    batchPreview: (type: string, migrationIds: readonly number[]) =>
+      ['pending-approvals', 'batch-preview', type, migrationIds] as const,
   },
   /**
    * Tokens de agente (§3). El secreto del alta NO se cachea en ningún lado: viaja una sola vez y

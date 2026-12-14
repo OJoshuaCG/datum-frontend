@@ -15,6 +15,8 @@ export const PENDING_APPROVAL_TYPES = {
   accessElevation: 'access_elevation',
   capabilityGrant: 'capability_grant',
   dataAccess: 'data_access',
+  baselineReview: 'baseline_review',
+  captureReview: 'capture_review',
 } as const
 export type PendingApprovalType =
   (typeof PENDING_APPROVAL_TYPES)[keyof typeof PENDING_APPROVAL_TYPES]
@@ -25,7 +27,24 @@ export const PENDING_APPROVAL_TYPE_LIST: readonly PendingApprovalType[] = [
   PENDING_APPROVAL_TYPES.accessElevation,
   PENDING_APPROVAL_TYPES.capabilityGrant,
   PENDING_APPROVAL_TYPES.dataAccess,
+  PENDING_APPROVAL_TYPES.baselineReview,
+  PENDING_APPROVAL_TYPES.captureReview,
 ]
+
+/** Tipos que se pueden aprobar en lote (api-reference §26.3). El resto se decide de a uno. */
+export const PENDING_BATCHABLE_TYPES: readonly PendingApprovalType[] = [
+  PENDING_APPROVAL_TYPES.destructiveMigration,
+  PENDING_APPROVAL_TYPES.baselineReview,
+  PENDING_APPROVAL_TYPES.captureReview,
+]
+
+/** Tope de ítems por lote (`BATCH_MAX_ITEMS` del backend): más de esto responde 422. */
+export const PENDING_BATCH_MAX_ITEMS = 50
+
+/** 410 de un ítem: la prueba de la vista previa venció (15 min); hay que pedirla de nuevo. */
+export const PENDING_BATCH_PROOF_EXPIRED_CODE = 'pending_batch.proof_expired'
+/** 409 de un ítem de revisión: el SQL cambió después de la vista previa. */
+export const REVIEW_CHECKSUM_CHANGED_CODE = 'migration.review_checksum_changed'
 
 /** Código del 409 cuando el SQL cambió entre que se leyó el detalle y se aprobó. */
 export const PENDING_SQL_CHANGED_CODE = 'destructive_approval.sql_changed'
@@ -120,3 +139,108 @@ export const dataAccessDetailSchema = z.object({
   environment_slug: z.string().nullish(),
 })
 export type DataAccessDetail = z.infer<typeof dataAccessDetailSchema>
+
+/** Una sentencia del SQL de una versión; `is_select` marca lo que una captura guardaría. */
+export const unreviewedStatementSchema = z.object({
+  index: z.number().int(),
+  text: z.string(),
+  is_select: z.boolean(),
+})
+
+/**
+ * Detalle de una versión sin revisar (`baseline_review` / `capture_review`). `checksum` es el
+ * `expected_checksum` al aprobar. Es también el `detail` de un ítem `ready` de la vista previa.
+ */
+export const unreviewedVersionDetailSchema = z.object({
+  migration_id: z.number().int(),
+  model_id: z.number().int(),
+  model_name: z.string(),
+  version: z.string(),
+  name: z.string(),
+  type: z.string(),
+  captures_selects: z.boolean(),
+  is_baseline: z.boolean(),
+  checksum: z.string(),
+  sql: z.string(),
+  sql_mysql: z.string().nullish(),
+  sql_postgresql: z.string().nullish(),
+  down_sql: z.string().nullish(),
+  /** Por origen (`up`, `up_mysql`, `up_postgresql`, `down`). */
+  statements: z.record(z.string(), z.array(unreviewedStatementSchema)),
+  select_count: z.number().int(),
+  /** Qué queda bloqueado mientras no se apruebe: apply, rollback, stamp, release_channel. */
+  blocks: z.array(z.string()),
+  author: personRefSchema,
+  last_sql_editor: personRefSchema,
+  can_decide: z.boolean(),
+  blocked_reason: z.string().nullish(),
+  actions: pendingActionsSchema,
+})
+export type UnreviewedVersionDetail = z.infer<typeof unreviewedVersionDetailSchema>
+
+/** Estados de un ítem de la vista previa. Se leen como `string` (ver nota de vocabularios). */
+export const BATCH_PREVIEW_READY = 'ready'
+export const BATCH_PREVIEW_ALREADY_DONE = 'already_done'
+export const BATCH_PREVIEW_BLOCKED = 'blocked'
+
+export const batchPreviewItemSchema = z.object({
+  migration_id: z.number().int(),
+  status: z.string(),
+  blocked_code: z.string().nullish(),
+  version: z.string().nullish(),
+  model_id: z.number().int().nullish(),
+  model_name: z.string().nullish(),
+  expected_hash: z.string().nullish(),
+  review_proof: z.string().nullish(),
+  /** El mismo detalle de la pantalla individual; se valida según el tipo al mostrarlo. */
+  detail: z.record(z.string(), z.unknown()).nullish(),
+})
+export type BatchPreviewItem = z.infer<typeof batchPreviewItemSchema>
+
+export const batchPreviewSchema = z.object({
+  type: z.string(),
+  proof_expires_at: z.string(),
+  ready_count: z.number().int(),
+  already_done_count: z.number().int(),
+  blocked_count: z.number().int(),
+  items: z.array(batchPreviewItemSchema),
+})
+export type BatchPreview = z.infer<typeof batchPreviewSchema>
+
+export const BATCH_RESULT_APPROVED = 'approved'
+export const BATCH_RESULT_ALREADY_DONE = 'already_done'
+export const BATCH_RESULT_FAILED = 'failed'
+
+export const pendingBatchItemErrorSchema = z.object({
+  code: z.string(),
+  message: z.string(),
+  status_code: z.number().int(),
+})
+
+export const pendingBatchResultItemSchema = z.object({
+  migration_id: z.number().int(),
+  version: z.string().nullish(),
+  model_id: z.number().int().nullish(),
+  status: z.string(),
+  error: pendingBatchItemErrorSchema.nullish(),
+})
+export type PendingBatchResultItem = z.infer<typeof pendingBatchResultItemSchema>
+
+/** Resultado PARCIAL: llega con 200 aunque algún ítem falle; lo aprobado queda aprobado. */
+export const pendingBatchResultSchema = z.object({
+  batch_id: z.string(),
+  type: z.string(),
+  total: z.number().int(),
+  approved_count: z.number().int(),
+  already_done_count: z.number().int(),
+  failed_count: z.number().int(),
+  results: z.array(pendingBatchResultItemSchema),
+})
+export type PendingBatchResult = z.infer<typeof pendingBatchResultSchema>
+
+/** Un ítem a aprobar: la huella y la prueba que devolvió la vista previa. */
+export interface PendingBatchApproveItemInput {
+  migrationId: number
+  expectedHash: string
+  reviewProof: string
+}
