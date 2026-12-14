@@ -24,7 +24,7 @@ describe('Sidebar — «Tokens de agente» con tokens.own', () => {
 
     expect(await screen.findByRole('link', { name: 'Tokens de agente' })).toHaveAttribute(
       'href',
-      '/api-tokens',
+      '/agent-tokens',
     )
     await waitFor(() =>
       expect(screen.queryByRole('link', { name: 'Usuarios del gateway' })).not.toBeInTheDocument(),

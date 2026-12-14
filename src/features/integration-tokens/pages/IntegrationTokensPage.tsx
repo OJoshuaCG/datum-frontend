@@ -27,7 +27,7 @@ import { EditIntegrationTokenModal } from '../components/EditIntegrationTokenMod
 import { IntegrationTokenFormModal } from '../components/IntegrationTokenFormModal'
 import { useIntegrationScopeCeiling } from '../hooks/use-integration-scope-ceiling'
 import { useIntegrationTokens, useRevokeIntegrationToken } from '../hooks/use-integration-tokens'
-import { tokenHasDestructiveScope } from '../integration-token-model'
+import { groupTokenScopesByResource, tokenHasDestructiveScope } from '../integration-token-model'
 import { DESTRUCTIVE_BADGE_LABEL, SUSPENDED_BADGE_LABEL } from '../messages'
 
 export function IntegrationTokensPage() {
@@ -88,27 +88,36 @@ export function IntegrationTokensPage() {
                 <Badge tone="error">{DESTRUCTIVE_BADGE_LABEL}</Badge>
               </div>
             )}
-            {/* Los EFECTIVOS que devolvió el servidor: es la columna con la que se revisan accesos. */}
-            {row.original.scopes.length === 0 ? (
+            {/* Una línea por recurso, en orden alfabético: el mismo permiso cae siempre en el mismo
+                lugar, así dos tokens se comparan fila contra fila. Los suspendidos van en su línea. */}
+            {row.original.scopes.length === 0 && row.original.suspended_scopes.length === 0 ? (
               <span className="text-xs italic text-muted-foreground">Ninguno</span>
             ) : (
-              <div className="flex flex-wrap gap-1">
-                {row.original.scopes.map((scope) => (
-                  <Badge key={scope} tone="neutral">
-                    {scope}
-                  </Badge>
-                ))}
-              </div>
-            )}
-            {row.original.suspended_scopes.length > 0 && (
-              <div className="flex flex-wrap gap-1">
-                {row.original.suspended_scopes.map((scope) => (
-                  <span key={scope} className="flex items-center gap-1">
-                    <code className="font-mono text-xs text-muted-foreground">{scope}</code>
-                    <Badge tone="warning">{SUSPENDED_BADGE_LABEL}</Badge>
-                  </span>
-                ))}
-              </div>
+              groupTokenScopesByResource(row.original).map((group) => (
+                <div key={group.resource} className="flex items-start gap-2">
+                  <code className="w-24 shrink-0 pt-0.5 font-mono text-xs text-muted-foreground">
+                    {group.resource}
+                  </code>
+                  <div className="flex flex-wrap gap-1">
+                    {group.entries.map((entry) =>
+                      entry.suspended ? (
+                        <Badge
+                          key={entry.scope}
+                          tone="warning"
+                          title={`${entry.scope}: el emisor ya no tiene la capacidad`}
+                        >
+                          <span>{entry.action}</span>
+                          <span>{SUSPENDED_BADGE_LABEL}</span>
+                        </Badge>
+                      ) : (
+                        <Badge key={entry.scope} tone="neutral" title={entry.scope}>
+                          {entry.action}
+                        </Badge>
+                      ),
+                    )}
+                  </div>
+                </div>
+              ))
             )}
           </div>
         ),

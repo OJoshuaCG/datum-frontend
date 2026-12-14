@@ -115,11 +115,16 @@ rutas de API. **La causa no es el backend, que está perfecto: es que el contene
 tiene ruta hasta él.**
 
 En ese caso, la salida es el **ruteo en Traefik**, que elimina el salto: en Dokploy se le agrega al
-proyecto del **BACKEND** un dominio más, con el host del frontend y path `/api`. Traefik resuelve
+proyecto del **BACKEND** un dominio más, con el host del frontend y path `/api/`. Traefik resuelve
 el ruteo en el borde y el request nunca entra a este contenedor.
 
-- Backend, dominio adicional: host `midominio.com`, path `/api`, **sin strip prefix** — el backend
-  ya monta la API en `/api/v1`.
+- Backend, dominio adicional: host `midominio.com`, path **`/api/` con barra final**, **sin strip
+  prefix** — el backend ya monta la API en `/api/v1`.
+- ⚠️ **La barra final no es estética.** El path se traduce a `PathPrefix`, y Traefik compara
+  **texto**, no segmentos: `PathPrefix(`/api`)` también atrapa `/api-tokens` o cualquier ruta de
+  la SPA que empiece con `api`. Entrar directo o recargar esa pantalla devolvía un 404 del
+  backend. Por lo mismo, **ninguna ruta de la SPA empieza con `api`, `mcp` ni `health`**: la de
+  tokens de agente pasó de `/api-tokens` a `/agent-tokens`.
 - Frontend: sigue igual, con `VITE_API_BASE_URL=/api/v1`. El navegador ve un solo origen, que es
   lo único que la cookie de CSRF necesita.
 - `API_UPSTREAM` deja de usarse para `/api`. El `location /api/` de este nginx queda como

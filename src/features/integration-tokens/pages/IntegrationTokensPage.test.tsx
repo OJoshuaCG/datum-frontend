@@ -99,6 +99,35 @@ describe('IntegrationTokensPage', () => {
     expect(screen.getAllByText('suspendido').length).toBeGreaterThan(0)
   })
 
+  function firstOf(elements: HTMLElement[]): HTMLElement {
+    const [element] = elements
+    if (!element) throw new Error('no se encontró el elemento')
+    return element
+  }
+
+  it('agrupa los permisos por recurso en orden alfabético, sin importar el orden recibido', async () => {
+    mockBackend(meFixture({ role: 'viewer', capabilities: OWN_INTEGRATION_TOKENS }), [
+      tokenRow(1, 'web-tienda', {
+        scopes: ['servers.list', 'databases.list', 'databases.create'],
+      }),
+    ])
+    renderWithProviders(<IntegrationTokensPage />)
+
+    await screen.findAllByText('web-tienda')
+    // La tabla se pinta dos veces (tabla y tarjetas): alcanza con la primera copia.
+    const databasesLabel = firstOf(screen.getAllByText('databases'))
+    const serversLabel = firstOf(screen.getAllByText('servers'))
+    expect(
+      databasesLabel.compareDocumentPosition(serversLabel) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    const createBadge = firstOf(screen.getAllByTitle('databases.create'))
+    const listBadge = firstOf(screen.getAllByTitle('databases.list'))
+    expect(createBadge).toHaveTextContent('create')
+    expect(
+      createBadge.compareDocumentPosition(listBadge) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
   it('con la API apagada avisa, sigue listando y no deja emitir', async () => {
     mockBackend(
       meFixture({ role: 'viewer', capabilities: OWN_INTEGRATION_TOKENS }),

@@ -93,3 +93,70 @@ describe('ApiTokenFormModal — bases sin proyecto asignado', () => {
     expect(screen.getByText(/requiere el permiso/)).toBeVisible()
   })
 })
+
+describe('ApiTokenFormModal — estado de la lista de permisos', () => {
+  const LIST_TITLE = 'Permisos disponibles para agentes'
+  const ERROR_TITLE = 'No se pudo cargar la lista de permisos disponibles'
+
+  it('si el catálogo falla lo avisa y «Reintentar» trae la lista', async () => {
+    let catalogCalls = 0
+    server.use(
+      http.get(`${API}/auth/me`, () => HttpResponse.json({ data: meFixture() })),
+      http.get(`${API}/authz/catalog`, () => {
+        catalogCalls += 1
+        return catalogCalls === 1
+          ? HttpResponse.json({ detail: { msg: 'boom', type: 'internal' } }, { status: 500 })
+          : HttpResponse.json({ data: CATALOG_FIXTURE })
+      }),
+      http.get(`${API}/projects`, () => HttpResponse.json(pageOf([]))),
+    )
+    const user = userEvent.setup()
+    renderWithProviders(<ApiTokenFormModal open onClose={() => {}} onCreated={() => {}} />)
+
+    expect(await screen.findByText(ERROR_TITLE)).toBeInTheDocument()
+    expect(screen.queryByText(LIST_TITLE)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }))
+
+    expect(await screen.findByText(LIST_TITLE)).toBeInTheDocument()
+    expect(screen.queryByText(ERROR_TITLE)).not.toBeInTheDocument()
+  })
+
+  it('un 403 del catálogo no ofrece «Reintentar»', async () => {
+    server.use(
+      http.get(`${API}/auth/me`, () => HttpResponse.json({ data: meFixture() })),
+      http.get(`${API}/authz/catalog`, () =>
+        HttpResponse.json(
+          {
+            detail: {
+              msg: 'Sin permiso',
+              type: 'AppHttpException',
+              public_context: { code: 'access.forbidden' },
+            },
+          },
+          { status: 403 },
+        ),
+      ),
+      http.get(`${API}/projects`, () => HttpResponse.json(pageOf([]))),
+    )
+    renderWithProviders(<ApiTokenFormModal open onClose={() => {}} onCreated={() => {}} />)
+
+    expect(await screen.findByText(ERROR_TITLE)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reintentar' })).not.toBeInTheDocument()
+  })
+
+  it('sin `catalog_version` en /auth/me explica que hay que escribir el permiso', async () => {
+    server.use(
+      http.get(`${API}/auth/me`, () =>
+        HttpResponse.json({ data: { ...meFixture(), catalog_version: null } }),
+      ),
+      http.get(`${API}/projects`, () => HttpResponse.json(pageOf([]))),
+    )
+    renderWithProviders(<ApiTokenFormModal open onClose={() => {}} onCreated={() => {}} />)
+
+    expect(
+      await screen.findByText(/El servidor no publica la lista de permisos/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(LIST_TITLE)).not.toBeInTheDocument()
+  })
+})

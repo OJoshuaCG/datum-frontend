@@ -192,7 +192,7 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
-    to: '/api-tokens',
+    to: '/agent-tokens',
     label: 'Tokens de agente',
     // `tokens.own` la tienen los tres roles: cualquiera ve sus propios tokens. `access.admin` ve
     // los de todos. El servidor filtra por dueño; la entrada solo decide si se ofrece la pantalla.
@@ -277,7 +277,7 @@ const NAV_SECTIONS: ReadonlyArray<{ title: string; paths: readonly string[] }> =
   },
   {
     title: 'Acceso',
-    paths: ['/gateway-users', '/api-tokens', '/integration-tokens', '/audit-log', '/admin'],
+    paths: ['/gateway-users', '/agent-tokens', '/integration-tokens', '/audit-log', '/admin'],
   },
 ]
 

@@ -107,3 +107,46 @@ export function buildUpdateBody(
 
   return body
 }
+
+/** Un permiso de la columna «Permisos»: la acción dentro de su recurso y si está suspendido. */
+export interface TokenScopeEntry {
+  scope: string
+  action: string
+  suspended: boolean
+}
+
+/** Una línea de la columna «Permisos»: los permisos de un mismo recurso (`databases`, …). */
+export interface TokenScopeGroup {
+  resource: string
+  entries: TokenScopeEntry[]
+}
+
+const byText = (first: string, second: string): number =>
+  first < second ? -1 : first > second ? 1 : 0
+
+/**
+ * Los permisos de un token agrupados por recurso (lo que va antes del primer punto), con los
+ * recursos y las acciones en orden alfabético. Existe para COMPARAR tokens en el listado: el
+ * mismo permiso cae siempre en la misma línea y en el mismo orden, sea cual sea el orden en que
+ * llegó del servidor. Los suspendidos van en su línea, marcados, en vez de en una lista aparte:
+ * así la diferencia con otro token se ve en el mismo lugar. Un valor sin punto es su propio
+ * recurso y su propia acción.
+ */
+export function groupTokenScopesByResource(
+  token: Pick<IntegrationTokenOut, 'scopes' | 'suspended_scopes'>,
+): TokenScopeGroup[] {
+  const suspended = new Set(token.suspended_scopes)
+  const allScopes = [...new Set([...token.scopes, ...token.suspended_scopes])].sort(byText)
+  const groups = new Map<string, TokenScopeEntry[]>()
+  for (const scope of allScopes) {
+    const separatorIndex = scope.indexOf('.')
+    const resource = separatorIndex === -1 ? scope : scope.slice(0, separatorIndex)
+    const action = separatorIndex === -1 ? scope : scope.slice(separatorIndex + 1)
+    const entries = groups.get(resource) ?? []
+    entries.push({ scope, action, suspended: suspended.has(scope) })
+    groups.set(resource, entries)
+  }
+  return [...groups.entries()]
+    .map(([resource, entries]) => ({ resource, entries }))
+    .sort((first, second) => byText(first.resource, second.resource))
+}

@@ -7,6 +7,7 @@ import type {
 import {
   buildUpdateBody,
   groupCeilingScopesByTier,
+  groupTokenScopesByResource,
   hasDestructiveSelection,
   maxTtlDaysFor,
   tokenHasDestructiveScope,
@@ -121,6 +122,45 @@ describe('tokenHasDestructiveScope', () => {
         token({ scopes: ['servers.list'], suspended_scopes: ['migrations.rollback'] }),
       ),
     ).toBe(false)
+  })
+})
+
+describe('groupTokenScopesByResource', () => {
+  it('agrupa por recurso con recursos y acciones en orden alfabético, sin importar el orden recibido', () => {
+    const groups = groupTokenScopesByResource({
+      scopes: ['servers.list', 'migrations.stamp', 'databases.list', 'databases.create'],
+      suspended_scopes: [],
+    })
+
+    expect(groups.map((group) => group.resource)).toEqual(['databases', 'migrations', 'servers'])
+    expect(groups[0]?.entries.map((entry) => entry.action)).toEqual(['create', 'list'])
+  })
+
+  it('pone los suspendidos en la línea de su recurso, marcados', () => {
+    const groups = groupTokenScopesByResource({
+      scopes: ['databases.list'],
+      suspended_scopes: ['databases.create'],
+    })
+
+    expect(groups).toEqual([
+      {
+        resource: 'databases',
+        entries: [
+          { scope: 'databases.create', action: 'create', suspended: true },
+          { scope: 'databases.list', action: 'list', suspended: false },
+        ],
+      },
+    ])
+  })
+
+  it('un valor sin punto es su propio recurso y su propia acción', () => {
+    expect(groupTokenScopesByResource({ scopes: [], suspended_scopes: ['legacy'] })).toEqual([
+      { resource: 'legacy', entries: [{ scope: 'legacy', action: 'legacy', suspended: true }] },
+    ])
+  })
+
+  it('sin permisos no hay grupos', () => {
+    expect(groupTokenScopesByResource({ scopes: [], suspended_scopes: [] })).toEqual([])
   })
 })
 

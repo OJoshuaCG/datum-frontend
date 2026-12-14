@@ -18,7 +18,14 @@ function renderPicker() {
     <ScopesPicker
       value={[]}
       onChange={() => undefined}
-      ceiling={{ offered: OFFERED, discovered: false, discover: () => undefined }}
+      ceiling={{
+        offered: OFFERED,
+        discovered: false,
+        discover: () => undefined,
+        catalogStatus: 'ready',
+        catalogError: null,
+        retryCatalog: () => undefined,
+      }}
       description="ayuda"
     />,
   )
